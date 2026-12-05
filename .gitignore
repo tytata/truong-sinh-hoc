@@ -1,0 +1,25 @@
+# Bí mật môi trường; chỉ cho phép các mẫu cấu hình đã làm sạch.
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.*.example
+
+# Phụ thuộc và đầu ra sinh tự động.
+**/node_modules/
+**/.venv/
+**/venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.cache/
+**/.tmp/
+**/build/
+**/dist/
+**/coverage/
+
+# Dữ liệu vận hành, tải lên và workbook/ảnh đầu vào.
+/apps/converter/local-data/
+/apps/converter/input/
+/apps/converter/input-template/
+/apps/cms/public/uploads/*
+!/apps/cms/public/uploads/.gitkeep

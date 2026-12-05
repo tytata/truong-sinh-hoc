@@ -1,0 +1,16 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	@strapi path /api /api/* /uploads /uploads/*
+	handle @strapi {
+		reverse_proxy strapi:1337
+	}
+
+	handle_path /converter-api/* {
+		reverse_proxy converter:8000
+	}
+
+	handle {
+		reverse_proxy site:80
+	}
+}
