@@ -1,0 +1,57 @@
+{
+  "kind": "collectionType",
+  "collectionName": "tsh_promotions",
+  "info": {
+    "singularName": "tsh-promotion",
+    "pluralName": "tsh-promotions",
+    "displayName": "Xét lên cấp"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "student": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user",
+      "required": true
+    },
+    "fromLevel": {
+      "type": "integer",
+      "min": 0,
+      "max": 4,
+      "required": true
+    },
+    "requestedLevel": {
+      "type": "integer",
+      "min": 1,
+      "max": 4,
+      "required": true
+    },
+    "attendanceCount": {
+      "type": "integer",
+      "min": 0,
+      "required": true
+    },
+    "status": {
+      "type": "enumeration",
+      "enum": ["pending", "approved", "rejected"],
+      "default": "pending",
+      "required": true
+    },
+    "evidence": {
+      "type": "text"
+    },
+    "reviewedBy": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user"
+    },
+    "reviewNote": {
+      "type": "text"
+    },
+    "reviewedAt": {
+      "type": "datetime"
+    }
+  }
+}

@@ -10,8 +10,20 @@ export default {
     },
     {
       method: "POST",
+      path: "/auth/bootstrap-admin",
+      handler: "auth.bootstrapAdmin",
+      config: { auth: false },
+    },
+    {
+      method: "POST",
       path: "/auth/login",
       handler: "auth.login",
+      config: { auth: false },
+    },
+    {
+      method: "POST",
+      path: "/auth/change-initial-password",
+      handler: "auth.changeInitialPassword",
       config: { auth: false },
     },
     {

@@ -38,11 +38,15 @@ export const jwtCheck = async (ctx, next) => {
   if ((user.tokenVersion ?? 0) !== decoded.tokenVersion) {
     return ctx.unauthorized("Token người dùng đã bị thu hồi");
   }
+  if (user.mustChangePassword) {
+    return ctx.forbidden("Cần đổi mật khẩu khởi tạo trước khi tiếp tục.");
+  }
 
   ctx.state.user = {
     id: user.id,
     phoneNumber: user.phoneNumber,
     roleName: user.roleName,
+    studentLevel: user.studentLevel ?? null,
   };
   await next();
 };

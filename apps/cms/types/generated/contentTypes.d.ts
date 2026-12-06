@@ -1162,6 +1162,9 @@ export interface PluginUsersPermissionsUser
       'plugin::users-permissions.user'
     > &
       Schema.Attribute.Private;
+    mustChangePassword: Schema.Attribute.Boolean &
+      Schema.Attribute.DefaultTo<false> &
+      Schema.Attribute.Private;
     password: Schema.Attribute.Text &
       Schema.Attribute.Required &
       Schema.Attribute.Private;

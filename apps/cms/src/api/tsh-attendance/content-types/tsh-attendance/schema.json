@@ -1,0 +1,44 @@
+{
+  "kind": "collectionType",
+  "collectionName": "tsh_attendances",
+  "info": {
+    "singularName": "tsh-attendance",
+    "pluralName": "tsh-attendances",
+    "displayName": "Điểm danh"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "student": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user",
+      "required": true
+    },
+    "class": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::tsh-lophoc.tsh-lophoc",
+      "required": true
+    },
+    "attendanceDate": {
+      "type": "date",
+      "required": true
+    },
+    "status": {
+      "type": "enumeration",
+      "enum": ["present", "absent", "excused"],
+      "required": true
+    },
+    "recordedBy": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user",
+      "required": true
+    },
+    "note": {
+      "type": "text"
+    }
+  }
+}

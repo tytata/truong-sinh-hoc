@@ -54,7 +54,13 @@ const LoginForm = () => {
                 roleName: response.data.user.roleName,
             };
             localStorage.setItem("user", JSON.stringify(user));
-            navigate("/");
+            const mustChangePassword =
+                response.data.user.mustChangePassword === true;
+            localStorage.setItem(
+                "mustChangePassword",
+                String(mustChangePassword),
+            );
+            navigate(mustChangePassword ? "/change-password" : "/");
         } catch (err) {
             console.error("Login error:", err.message);
             setError("Số điện thoại hoặc mật khẩu không đúng.");

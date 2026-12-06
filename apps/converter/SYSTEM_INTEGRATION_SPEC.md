@@ -52,6 +52,8 @@ Với `https://hoctruongsinhhoc.ddns.net`:
 - Dùng tài khoản hiện có trong Strapi làm danh tính duy nhất. Vai trò admin
   phải được gán bởi quản trị viên phía máy chủ; endpoint đăng ký công khai
   không được cho phép người dùng tự chọn hoặc tự nâng vai trò.
+- Quy trình bootstrap admin đầu tiên phải dùng secret nội bộ, chỉ chạy khi
+  chưa có admin và buộc đổi mật khẩu tạm ngay lần đăng nhập đầu tiên.
 - Các route giao diện React chỉ phục vụ điều hướng và trải nghiệm. Mọi API
   liệt kê, tải lên, chọn, xóa template; tạo tác vụ; xem trạng thái; xóa hoặc
   tải kết quả đều phải xác thực và kiểm tra quyền ở phía máy chủ.
@@ -137,21 +139,23 @@ Với `https://hoctruongsinhhoc.ddns.net`:
    từ chối ở API phía máy chủ.
 4. Tạo tài khoản qua đăng ký không cho phép tự gán quyền admin. Việc thu hồi
    hoặc hết hạn token chặn các request converter tiếp theo.
-5. Trình duyệt không cần và không nhận API key bí mật của Strapi hoặc bí mật
+5. Tài khoản admin bootstrap phải đổi mật khẩu tạm trước khi sử dụng API bảo
+   vệ; token ban đầu bị thu hồi sau khi đổi mật khẩu.
+6. Trình duyệt không cần và không nhận API key bí mật của Strapi hoặc bí mật
    service-to-service. Các request giả mạo role không cấp quyền.
-6. Một PostgreSQL service được dùng; dữ liệu Strapi và converter được sở hữu
+7. Một PostgreSQL service được dùng; dữ liệu Strapi và converter được sở hữu
    riêng, có migration/backup và không ghi đè schema của nhau.
-7. Converter tiếp tục đạt toàn bộ tiêu chí workbook trong
+8. Converter tiếp tục đạt toàn bộ tiêu chí workbook trong
    [đặc tả tạo workbook](./ENROLLMENT_EXCEL_SPEC.md) và các giới hạn bảo mật
    trong [đặc tả ứng dụng](./ENROLLMENT_WEB_SPEC.md).
-8. Database, uploads và template còn nguyên sau khi thay container hoặc
+9. Database, uploads và template còn nguyên sau khi thay container hoặc
    build lại image; có thể khôi phục từ bản sao lưu đã tạo.
-9. Chỉ Caddy publish cổng công khai; PostgreSQL, Strapi và converter không
+10. Chỉ Caddy publish cổng công khai; PostgreSQL, Strapi và converter không
    truy cập trực tiếp từ Internet.
-10. Kiểm thử tích hợp xác minh đăng nhập, quyền admin/người dùng, nội dung
+11. Kiểm thử tích hợp xác minh đăng nhập, quyền admin/người dùng, nội dung
     CMS, media, điều kiện hiển thị lớp/Zoom, tải template, tạo/tải workbook,
     dọn tác vụ và rollback.
-11. Lưu lượng có thể chuyển sang stack mới và quay lại stack cũ mà không mất
+12. Lưu lượng có thể chuyển sang stack mới và quay lại stack cũ mà không mất
     dữ liệu hoặc làm hỏng volume.
 
 ## Ngoài phạm vi

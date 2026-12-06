@@ -1,4 +1,11 @@
-import { BrowserRouter as Router, Route, Routes, Navigate } from "react-router-dom";
+import {
+  BrowserRouter as Router,
+  Route,
+  Routes,
+  Navigate,
+  Outlet,
+  useLocation,
+} from "react-router-dom";
 import Home from "./pages/Home";
 import LoginPage from "./pages/Login";
 import RegisterPage from "./pages/Register";
@@ -7,27 +14,50 @@ import Dashboard from "./pages/Dashboard";
 import HoaTruong from "./pages/HoaTruong";
 import LopThienInfo from "./pages/LopThienInfo";
 import EnrollmentConverter from "./pages/EnrollmentConverter";
+import ChangeInitialPassword from "./components/ChangeInitialPassword";
 
 function App() {
   return (
     <Router>
       <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/register" element={<RegisterPage />} />
-        {/* <Route path="/zoom" element={<ZoomMeeting />} /> */}
-        <Route path="/dashboard" element={<ProtectedRoute element={<Dashboard />} />} />
-        <Route path="/hoa-truong" element={<HoaTruong />} />
-        <Route path="/lop-thien" element={<LopThienInfo />} />
-        <Route path="/user-profile" element={<UserProfile />} />
-        <Route
-          path="/admin/converter"
-          element={<AdminRoute element={<EnrollmentConverter />} />}
-        />
+        <Route element={<PasswordChangeRedirect />}>
+          <Route path="/" element={<Home />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/change-password" element={<ChangeInitialPassword />} />
+          {/* <Route path="/zoom" element={<ZoomMeeting />} /> */}
+          <Route
+            path="/dashboard"
+            element={<ProtectedRoute element={<Dashboard />} />}
+          />
+          <Route path="/hoa-truong" element={<HoaTruong />} />
+          <Route path="/lop-thien" element={<LopThienInfo />} />
+          <Route path="/user-profile" element={<UserProfile />} />
+          <Route
+            path="/admin/converter"
+            element={<AdminRoute element={<EnrollmentConverter />} />}
+          />
+        </Route>
       </Routes>
     </Router>
   );
 }
+
+const PasswordChangeRedirect = () => {
+  const { pathname } = useLocation();
+  const authToken = localStorage.getItem("authToken");
+  const mustChangePassword =
+    localStorage.getItem("mustChangePassword") === "true";
+
+  if (authToken && mustChangePassword && pathname !== "/change-password") {
+    return <Navigate to="/change-password" replace />;
+  }
+  if (authToken && !mustChangePassword && pathname === "/change-password") {
+    return <Navigate to="/" replace />;
+  }
+  return <Outlet />;
+};
+
 // Kiểm tra nếu có token thì cho vào dashboard, nếu không chuyển về login
 const ProtectedRoute = ({ element }) => {
   const authToken = localStorage.getItem("authToken");

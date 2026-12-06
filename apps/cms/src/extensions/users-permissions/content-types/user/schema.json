@@ -67,11 +67,33 @@
     },
     "roleName": {
       "type": "enumeration",
-      "enum": ["user", "admin"]
+      "enum": ["user", "student", "instructor", "bql", "admin"]
+    },
+    "studentLevel": {
+      "type": "integer",
+      "min": 1,
+      "max": 4
+    },
+    "avatar": {
+      "type": "media",
+      "multiple": false,
+      "required": false,
+      "allowedTypes": ["images"]
+    },
+    "assignedClasses": {
+      "type": "relation",
+      "relation": "manyToMany",
+      "target": "api::tsh-lophoc.tsh-lophoc",
+      "mappedBy": "instructors"
     },
     "tokenVersion": {
       "type": "integer",
       "default": 0,
+      "private": true
+    },
+    "mustChangePassword": {
+      "type": "boolean",
+      "default": false,
       "private": true
     },
     "fullName": {

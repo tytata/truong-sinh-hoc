@@ -1,0 +1,144 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      STRAPI_DB_USER: ${STRAPI_DB_USER:?Set STRAPI_DB_USER in .env}
+      STRAPI_DB_PASSWORD: ${STRAPI_DB_PASSWORD:?Set STRAPI_DB_PASSWORD in .env}
+      CONVERTER_DB_USER: ${CONVERTER_DB_USER:?Set CONVERTER_DB_USER in .env}
+      CONVERTER_DB_PASSWORD: ${CONVERTER_DB_PASSWORD:?Set CONVERTER_DB_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/postgres/01-create-service-roles.sh:/docker-entrypoint-initdb.d/01-create-service-roles.sh:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - backend
+
+  strapi:
+    build:
+      context: ./apps/cms
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "1337"
+      DATABASE_URL: postgresql://${STRAPI_DB_USER:?Set STRAPI_DB_USER in .env}:${STRAPI_DB_PASSWORD:?Set STRAPI_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      APP_KEYS: ${APP_KEYS:?Set APP_KEYS in .env}
+      API_TOKEN_SALT: ${API_TOKEN_SALT:?Set API_TOKEN_SALT in .env}
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?Set ADMIN_JWT_SECRET in .env}
+      TRANSFER_TOKEN_SALT: ${TRANSFER_TOKEN_SALT:?Set TRANSFER_TOKEN_SALT in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      API_KEY: ${API_KEY:?Set API_KEY in .env}
+      CONVERTER_SERVICE_TOKEN: ${CONVERTER_SERVICE_TOKEN:?Set CONVERTER_SERVICE_TOKEN in .env}
+    volumes:
+      - strapi_uploads:/app/public/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:1337/admin').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    restart: unless-stopped
+    networks:
+      backend:
+      existing_edge:
+        aliases:
+          - tsh-strapi
+
+  converter:
+    build:
+      context: ./apps/converter
+      dockerfile: Dockerfile
+    environment:
+      AUTH_MODE: strapi
+      STRAPI_AUTH_VERIFY_URL: http://strapi:1337/api/auth/converter/verify
+      CONVERTER_SERVICE_TOKEN: ${CONVERTER_SERVICE_TOKEN:?Set CONVERTER_SERVICE_TOKEN in .env}
+      DATABASE_URL: postgresql://${CONVERTER_DB_USER:?Set CONVERTER_DB_USER in .env}:${CONVERTER_DB_PASSWORD:?Set CONVERTER_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?Set APP_SECRET_KEY in .env}
+      STORAGE_ROOT: /var/lib/enrollment-web
+      MAX_CONCURRENT_JOBS: "2"
+      CLEANUP_INTERVAL_SECONDS: "60"
+      JOB_TIMEOUT_SECONDS: "1800"
+      SESSION_COOKIE_SECURE: "true"
+      TRUST_PROXY: "true"
+    volumes:
+      - converter_data:/var/lib/enrollment-web
+    depends_on:
+      postgres:
+        condition: service_healthy
+      strapi:
+        condition: service_started
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      backend:
+      existing_edge:
+        aliases:
+          - tsh-converter
+
+  site:
+    build:
+      context: ./apps/site
+      dockerfile: Dockerfile
+      args:
+        REACT_APP_API_URL: ${REACT_APP_API_URL:-/api}
+        REACT_APP_LOGO: ${REACT_APP_LOGO:-}
+        REACT_APP_LOGO_GIF: ${REACT_APP_LOGO_GIF:-}
+        REACT_APP_BACKGROUND_GIF: ${REACT_APP_BACKGROUND_GIF:-}
+        REACT_APP_HOA_TRUONG: ${REACT_APP_HOA_TRUONG:-}
+        REACT_APP_HOA_TRUONG_12: ${REACT_APP_HOA_TRUONG_12:-}
+        REACT_APP_LOP: ${REACT_APP_LOP:-}
+        REACT_APP_LOP_THIEN: ${REACT_APP_LOP_THIEN:-}
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -qO-
+        - http://127.0.0.1/
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      existing_edge:
+        aliases:
+          - tsh-site
+
+volumes:
+  postgres_data:
+  strapi_uploads:
+  converter_data:
+
+networks:
+  backend:
+    internal: true
+  existing_edge:
+    external: true
+    name: ${EXISTING_EDGE_NETWORK:?Set EXISTING_EDGE_NETWORK in .env}

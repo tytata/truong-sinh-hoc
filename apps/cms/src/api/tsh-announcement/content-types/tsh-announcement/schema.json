@@ -1,0 +1,53 @@
+{
+  "kind": "collectionType",
+  "collectionName": "tsh_announcements",
+  "info": {
+    "singularName": "tsh-announcement",
+    "pluralName": "tsh-announcements",
+    "displayName": "Thông báo"
+  },
+  "options": {
+    "draftAndPublish": true
+  },
+  "attributes": {
+    "title": {
+      "type": "string",
+      "required": true
+    },
+    "body": {
+      "type": "richtext",
+      "required": true
+    },
+    "audienceRole": {
+      "type": "enumeration",
+      "enum": ["all", "user", "student", "instructor", "bql", "admin"],
+      "default": "all",
+      "required": true
+    },
+    "minimumLevel": {
+      "type": "integer",
+      "min": 1,
+      "max": 4
+    },
+    "maximumLevel": {
+      "type": "integer",
+      "min": 1,
+      "max": 4
+    },
+    "isPublic": {
+      "type": "boolean",
+      "default": false,
+      "required": true
+    },
+    "class": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::tsh-lophoc.tsh-lophoc"
+    },
+    "createdByUser": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user"
+    }
+  }
+}

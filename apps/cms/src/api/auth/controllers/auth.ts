@@ -54,6 +54,7 @@ export default {
           confirmed: true,
           provider: "local",
           roleName: "user",
+          mustChangePassword: false,
         });
 
       return ctx.created({
@@ -64,11 +65,93 @@ export default {
           phoneNumber: newUser.phoneNumber,
           email: newUser.email,
           roleName: newUser.roleName,
+          studentLevel: newUser.studentLevel ?? null,
         },
       });
     } catch (error) {
       strapi.log.error("Đăng ký người dùng thất bại.");
       return ctx.internalServerError("Không thể đăng ký người dùng.");
+    }
+  },
+
+  async bootstrapAdmin(ctx: Context) {
+    const expectedServiceToken = process.env.CONVERTER_SERVICE_TOKEN;
+    const providedServiceToken = ctx.get("x-converter-service-token");
+    if (!expectedServiceToken) {
+      ctx.throw(503, "Xác minh dịch vụ chưa được cấu hình.");
+    }
+
+    const expected = Buffer.from(expectedServiceToken);
+    const provided = Buffer.from(providedServiceToken);
+    if (
+      expected.length !== provided.length ||
+      !timingSafeEqual(expected, provided)
+    ) {
+      return ctx.unauthorized("Dịch vụ không được phép.");
+    }
+
+    const { fullName, phoneNumber, password } = ctx.request.body ?? {};
+    if (
+      typeof fullName !== "string" ||
+      !fullName.trim() ||
+      typeof phoneNumber !== "string" ||
+      !/^\d{10,11}$/.test(phoneNumber) ||
+      typeof password !== "string" ||
+      password.length < 8
+    ) {
+      return ctx.badRequest(
+        "Cần họ tên, số điện thoại 10-11 chữ số và mật khẩu tạm ít nhất 8 ký tự.",
+      );
+    }
+
+    const existingAdmin = await strapi.db
+      .query("plugin::users-permissions.user")
+      .findOne({ where: { roleName: "admin" } });
+    if (existingAdmin) {
+      ctx.status = 409;
+      ctx.body = { error: { message: "Tài khoản admin đã được khởi tạo." } };
+      return;
+    }
+
+    const existingUser = await strapi.db
+      .query("plugin::users-permissions.user")
+      .findOne({ where: { phoneNumber } });
+    if (existingUser) {
+      ctx.status = 409;
+      ctx.body = { error: { message: "Số điện thoại đã được sử dụng." } };
+      return;
+    }
+
+    try {
+      const newUser = await strapi
+        .plugin("users-permissions")
+        .service("user")
+        .add({
+          fullName: fullName.trim(),
+          phoneNumber,
+          password: await bcrypt.hash(password, 10),
+          password_restore: await bcrypt.hash(phoneNumber, 10),
+          email: "",
+          username: phoneNumber,
+          confirmed: true,
+          provider: "local",
+          roleName: "admin",
+          mustChangePassword: true,
+        });
+
+      return ctx.created({
+        message: "Đã tạo tài khoản admin; cần đổi mật khẩu khi đăng nhập.",
+        user: {
+          id: newUser.id,
+          fullName: newUser.fullName,
+          phoneNumber: newUser.phoneNumber,
+          roleName: newUser.roleName,
+          mustChangePassword: newUser.mustChangePassword,
+        },
+      });
+    } catch (error) {
+      strapi.log.error("Khởi tạo tài khoản admin thất bại.");
+      return ctx.internalServerError("Không thể khởi tạo tài khoản admin.");
     }
   },
 
@@ -128,12 +211,87 @@ export default {
           phoneNumber: user.phoneNumber,
           email: user.email,
           roleName: user.roleName,
+          studentLevel: user.studentLevel ?? null,
+          mustChangePassword: Boolean(user.mustChangePassword),
         },
       });
     } catch (error) {
       strapi.log.error("Đăng nhập thất bại.");
       return ctx.internalServerError("Không thể đăng nhập.");
     }
+  },
+
+  async changeInitialPassword(ctx: Context) {
+    const authorization = ctx.get("authorization");
+    if (!authorization.startsWith("Bearer ")) {
+      return ctx.unauthorized("Thiếu token.");
+    }
+
+    const jwtSecret =
+      process.env.JWT_SECRET ||
+      strapi.config.get("plugin.users-permissions.jwtSecret");
+    if (!jwtSecret) {
+      return ctx.internalServerError("Thiếu JWT_SECRET.");
+    }
+
+    let decoded: JwtPayload;
+    try {
+      decoded = jwt.verify(
+        authorization.slice("Bearer ".length),
+        jwtSecret,
+      ) as JwtPayload;
+    } catch {
+      return ctx.unauthorized("Token không hợp lệ.");
+    }
+
+    if (
+      typeof decoded.phoneNumber !== "string" ||
+      typeof decoded.tokenVersion !== "number"
+    ) {
+      return ctx.unauthorized("Token không hợp lệ.");
+    }
+
+    const { newPassword, confirmPassword } = ctx.request.body ?? {};
+    if (
+      typeof newPassword !== "string" ||
+      newPassword.length < 8 ||
+      newPassword !== confirmPassword
+    ) {
+      return ctx.badRequest(
+        "Mật khẩu mới phải có ít nhất 8 ký tự và hai lần nhập phải khớp.",
+      );
+    }
+
+    const user = await strapi.db
+      .query("plugin::users-permissions.user")
+      .findOne({ where: { phoneNumber: decoded.phoneNumber } });
+    if (!user || user.blocked) {
+      return ctx.unauthorized("Tài khoản không hợp lệ.");
+    }
+    if ((user.tokenVersion ?? 0) !== decoded.tokenVersion) {
+      return ctx.unauthorized("Token người dùng đã bị thu hồi.");
+    }
+    if (!user.mustChangePassword) {
+      ctx.status = 409;
+      ctx.body = { error: { message: "Tài khoản không cần đổi mật khẩu khởi tạo." } };
+      return;
+    }
+    if (await bcrypt.compare(newPassword, user.password)) {
+      return ctx.badRequest("Mật khẩu mới phải khác mật khẩu tạm.");
+    }
+
+    await strapi.db.query("plugin::users-permissions.user").update({
+      where: { id: user.id },
+      data: {
+        password: await bcrypt.hash(newPassword, 10),
+        mustChangePassword: false,
+        tokenVersion: decoded.tokenVersion + 1,
+      },
+    });
+
+    return ctx.send({
+      message: "Đổi mật khẩu thành công. Hãy đăng nhập lại.",
+    });
   },
 
   async verifyConverterAccess(ctx: Context) {
@@ -186,6 +344,9 @@ export default {
     }
     if ((user.tokenVersion ?? 0) !== decoded.tokenVersion) {
       return ctx.unauthorized("Token người dùng đã bị thu hồi.");
+    }
+    if (user.mustChangePassword) {
+      return ctx.forbidden("Cần đổi mật khẩu khởi tạo trước khi sử dụng converter.");
     }
     if (user.roleName !== "admin") {
       return ctx.forbidden("Chỉ quản trị viên mới được sử dụng converter.");
@@ -280,8 +441,9 @@ async updateProfile(ctx: Context) {
       country,
       password,
       newPassword,
-      newDob, // 👈 lấy thêm ngày sinh mới
-    } = ctx.request.body;
+      newDob,
+      avatarId,
+    } = ctx.request.body ?? {};
 
     const user = await strapi.db
       .query("plugin::users-permissions.user")
@@ -295,6 +457,9 @@ async updateProfile(ctx: Context) {
     if ((user.tokenVersion ?? 0) !== decoded.tokenVersion) {
       return ctx.unauthorized("Token người dùng đã bị thu hồi.");
     }
+    if (user.mustChangePassword) {
+      return ctx.forbidden("Cần đổi mật khẩu khởi tạo trước khi tiếp tục.");
+    }
 
     if (newPassword) {
       if (!password) {
@@ -306,27 +471,45 @@ async updateProfile(ctx: Context) {
       }
     }
 
-    const updatedPassword = newPassword
-      ? await bcrypt.hash(newPassword, 10)
-      : user.password;
+    if (newPassword && (typeof newPassword !== "string" || newPassword.length < 8)) {
+      return ctx.badRequest("Mật khẩu mới phải có ít nhất 8 ký tự.");
+    }
+
+    if (
+      avatarId !== undefined &&
+      avatarId !== null &&
+      (!Number.isInteger(Number(avatarId)) || Number(avatarId) < 1)
+    ) {
+      return ctx.badRequest("Ảnh đại diện không hợp lệ.");
+    }
+
+    const data: Record<string, unknown> = {};
+    for (const [field, value] of Object.entries({
+      fullName,
+      email,
+      address,
+      provinceCity,
+      country,
+      dob: newDob,
+    })) {
+      if (value !== undefined) data[field] = value;
+    }
+    if (avatarId !== undefined) data.avatar = avatarId === null ? null : Number(avatarId);
+    if (newPassword) {
+      data.password = await bcrypt.hash(newPassword, 10);
+      data.tokenVersion = (user.tokenVersion ?? 0) + 1;
+    }
 
     const updatedUser = await strapi.db
       .query("plugin::users-permissions.user")
       .update({
         where: { phoneNumber },
-        data: {
-          fullName: fullName || user.fullName,
-          email: email || user.email,
-          address: address || user.address,
-          provinceCity: provinceCity || user.provinceCity,
-          country: country || user.country,
-          password: updatedPassword,
-          dob: newDob || user.dob, // 👈 cập nhật ngày sinh nếu có
-        },
+        data,
       });
 
     return ctx.send({
       message: "Cập nhật thông tin thành công",
+      passwordChanged: Boolean(newPassword),
       user: {
         fullName: updatedUser.fullName,
         email: updatedUser.email,
@@ -335,6 +518,9 @@ async updateProfile(ctx: Context) {
         country: updatedUser.country,
         phoneNumber: updatedUser.phoneNumber,
         dob: updatedUser.dob,
+        roleName: updatedUser.roleName,
+        studentLevel: updatedUser.studentLevel ?? null,
+        avatar: updatedUser.avatar ?? null,
       },
     });
   } catch (error) {
@@ -384,6 +570,9 @@ async updateProfile(ctx: Context) {
       if ((user.tokenVersion ?? 0) !== decoded.tokenVersion) {
         return ctx.unauthorized("Token người dùng đã bị thu hồi.");
       }
+      if (user.mustChangePassword) {
+        return ctx.forbidden("Cần đổi mật khẩu khởi tạo trước khi tiếp tục.");
+      }
 
       // Trả về thông tin người dùng cùng với role
       return ctx.send({
@@ -392,6 +581,8 @@ async updateProfile(ctx: Context) {
         phoneNumber: user.phoneNumber,
         email: user.email,
         roleName: user.roleName, // Lấy tên role
+        studentLevel: user.studentLevel ?? null,
+        avatar: user.avatar ?? null,
       });
     } catch (error) {
       return ctx.internalServerError("Lỗi lấy thông tin người dùng: " + error);
