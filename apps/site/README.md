@@ -9,6 +9,8 @@ dùng và trang quản trị chuyển workbook.
 - `/login`, `/register`: đăng nhập và đăng ký qua Strapi.
 - `/dashboard`, `/user-profile`: khu vực người dùng.
 - `/hoa-truong`, `/lop-thien`: nội dung khóa học.
+- `/admin/management`: khu vực BQL/admin; tab **Thông báo HTML** tải các trang
+  trong thư mục `noti-web` qua API Strapi đã xác thực.
 - `/admin/converter`: giao diện quản trị chuyển workbook, gọi API converter
   qua `/converter-api/api`.
 
@@ -22,6 +24,11 @@ Giao diện đã được đưa vào Compose/Caddy ở thư mục gốc monorepo
 được kiểm thử qua proxy; đường dẫn `/converter-api/api` chỉ hoạt động khi chạy
 cùng stack tích hợp hoặc có proxy tương đương. Chưa di trú dữ liệu production
 hoặc triển khai hệ thống lên máy chủ thật.
+
+Hai cấu hình Compose ở thư mục gốc mount `noti-web` chỉ đọc vào container
+Strapi. API chỉ trả các trang này cho tài khoản BQL/admin đã xác thực.
+Thông tin dùng chung của công cụ Sơ cấp và Trung cấp được lưu riêng theo cấp
+trên Strapi; lần mở sau sẽ tải bản lưu mới nhất, dùng chung giữa các thiết bị.
 
 ## Cấu hình
 

@@ -22,6 +22,7 @@ const Navbar = () => {
     } finally {
       localStorage.removeItem("authToken");
       localStorage.removeItem("user");
+      localStorage.removeItem("mustChangePassword");
       navigate("/login");
     }
   };
@@ -61,13 +62,23 @@ const Navbar = () => {
             <Button
               color="inherit"
               component={Link}
-              to="/hoa-truong"
-              sx={{
-                "&:hover": { backgroundColor: "rgba(255, 255, 255, 0.2)" },
-              }}
+              to="/portal"
+              sx={{ "&:hover": { backgroundColor: "rgba(255, 255, 255, 0.2)" } }}
             >
-              Hoà Trường
+              Thành viên
             </Button>
+            {["student", "instructor", "bql", "admin"].includes(user.roleName) && (
+              <Button
+                color="inherit"
+                component={Link}
+                to="/hoa-truong"
+                sx={{
+                  "&:hover": { backgroundColor: "rgba(255, 255, 255, 0.2)" },
+                }}
+              >
+                Hoà Trường
+              </Button>
+            )}
             <Button
               color="inherit"
               component={Link}
@@ -79,15 +90,20 @@ const Navbar = () => {
               Lớp Thiền
             </Button>
 
-            {user.roleName === "admin" && (
+            {["admin", "bql"].includes(user.roleName) && (
               <Button
                 color="inherit"
                 component={Link}
-                to="/admin/converter"
+                to="/admin/management"
                 sx={{
                   "&:hover": { backgroundColor: "rgba(255, 255, 255, 0.2)" },
                 }}
               >
+                Quản trị
+              </Button>
+            )}
+            {["admin", "bql"].includes(user.roleName) && (
+              <Button color="inherit" component={Link} to="/admin/converter">
                 Chuyển workbook
               </Button>
             )}
@@ -107,6 +123,9 @@ const Navbar = () => {
             <Typography variant="body1" sx={{ flexGrow: 1, marginRight: 2 }}>
               Xin chào, {user?.name == null ? "Khách" : user.name}
             </Typography>
+            <Button color="inherit" component={Link} to="/thong-bao" sx={{ mr: 1 }}>
+              Lớp & thông báo
+            </Button>
             <Button
               color="inherit"
               component={Link}

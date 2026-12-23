@@ -22,6 +22,24 @@ export default {
     },
     {
       method: "POST",
+      path: "/auth/password-reset/request",
+      handler: "auth.requestPasswordReset",
+      config: {
+        auth: false,
+        middlewares: ["plugin::users-permissions.rateLimit"],
+      },
+    },
+    {
+      method: "POST",
+      path: "/auth/password-reset/confirm",
+      handler: "auth.confirmPasswordReset",
+      config: {
+        auth: false,
+        middlewares: ["plugin::users-permissions.rateLimit"],
+      },
+    },
+    {
+      method: "POST",
       path: "/auth/change-initial-password",
       handler: "auth.changeInitialPassword",
       config: { auth: false },
@@ -51,7 +69,8 @@ export default {
       path: "/auth/update-profile",
       handler: "auth.updateProfile",
       config: {
-        auth: false, // Nếu muốn bắt buộc đăng nhập thì đặt `auth: true`
+        auth: false,
+        middlewares: [jwtCheck],
       },
     },
     {
@@ -59,7 +78,8 @@ export default {
       path: "/auth/info",
       handler: "auth.getUserInfo",
       config: {
-        auth: false, // Nếu yêu cầu xác thực, đổi thành `auth: true`
+        auth: false,
+        middlewares: [jwtCheck],
         policies: [],
       },
     },

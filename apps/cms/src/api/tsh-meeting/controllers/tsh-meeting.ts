@@ -9,8 +9,13 @@ export default factories.createCoreController(
   ({ strapi }) => ({
     async find(ctx: Context) {
       await jwtCheck(ctx, async () => {});
+      const roleName = ctx.state.user?.roleName;
+      if (!["student", "instructor", "bql", "admin"].includes(roleName)) {
+        return ctx.forbidden(
+          "Chỉ học viên, giảng huấn, BQL hoặc admin được xem thông tin Hòa Trường.",
+        );
+      }
 
-      // Logic tìm kiếm dữ liệu
       const { active, meditationtype } = ctx.query;
       if (active !== undefined) {
         if (!ctx.query.filters || typeof ctx.query.filters !== "object") {
@@ -26,6 +31,16 @@ export default factories.createCoreController(
 
       const { data } = await super.find(ctx);
       return data[data.length - 1]; // Trả về item cuối cùng
+    },
+    async findOne(ctx: Context) {
+      await jwtCheck(ctx, async () => {});
+      const roleName = ctx.state.user?.roleName;
+      if (!["student", "instructor", "bql", "admin"].includes(roleName)) {
+        return ctx.forbidden(
+          "Chỉ học viên, giảng huấn, BQL hoặc admin được xem thông tin Hòa Trường.",
+        );
+      }
+      return super.findOne(ctx);
     },
     // create
     async create(ctx: Context) {

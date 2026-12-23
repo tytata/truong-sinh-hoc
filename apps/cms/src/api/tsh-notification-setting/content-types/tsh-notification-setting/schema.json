@@ -1,0 +1,23 @@
+{
+  "kind": "collectionType",
+  "collectionName": "tsh_notification_settings",
+  "info": {
+    "singularName": "tsh-notification-setting",
+    "pluralName": "tsh-notification-settings",
+    "displayName": "Thông tin dùng chung thông báo"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "key": {
+      "type": "string",
+      "required": true,
+      "unique": true
+    },
+    "value": {
+      "type": "json",
+      "required": true
+    }
+  }
+}

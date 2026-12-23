@@ -96,6 +96,10 @@
       "default": false,
       "private": true
     },
+    "passwordResetExpiresAt": {
+      "type": "datetime",
+      "private": true
+    },
     "fullName": {
       "type": "string"
     },

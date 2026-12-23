@@ -171,7 +171,7 @@
         <div>
           <label for="startDate">📅 Ngày bắt đầu học</label>
           <input id="startDate" type="date">
-          <p class="hint">Nếu chưa có cache, mặc định là ngày hiện tại.</p>
+          <p class="hint">Nếu chưa có thông tin đã lưu, mặc định là ngày hiện tại.</p>
         </div>
         <div>
           <label for="studyTime">⏰ Giờ học</label>
@@ -188,7 +188,7 @@
       </div>
       <div id="saveStatus" class="status" role="status"></div>
       <div class="actions">
-        <button type="button" onclick="saveData()">💾 Lưu cache</button>
+        <button type="button" onclick="saveData()">💾 Lưu thông tin chung</button>
         <button type="button" class="secondary" onclick="clearData()">🗑 Xóa dữ liệu đã lưu</button>
       </div>
     </section>
@@ -262,12 +262,13 @@
       </div>
     </section>
 
-    <p class="footer-note">Dữ liệu chỉ được lưu trong trình duyệt trên thiết bị này.</p>
+    <p class="footer-note">Thông tin chung được lưu trên hệ thống để sử dụng lại trên các thiết bị.</p>
   </main>
 
   <script>
     const STORAGE_KEY = "cap2ThongBaoTongHop";
     const fields = ["startDate", "studyTime", "zoomLink", "registrationLink"];
+    const sharedSettingUrl = `${(window.TSH_API_URL || "/api").replace(/\/$/, "")}/portal/notification-settings/trung-cap`;
 
     function localDateInputValue(date) {
       const year = date.getFullYear();
@@ -338,12 +339,66 @@
       setStatus.timer = window.setTimeout(() => { status.textContent = ""; }, 3000);
     }
 
-    function saveData(showMessage = true) {
+    function getSharedData() {
       const data = {};
       fields.forEach(id => { data[id] = document.getElementById(id).value; });
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      return data;
+    }
+
+    function setSharedData(data) {
+      fields.forEach(id => {
+        if (typeof data[id] === "string") {
+          document.getElementById(id).value = data[id];
+        }
+      });
+      if (!document.getElementById("startDate").value) {
+        document.getElementById("startDate").value = localDateInputValue(new Date());
+      }
+      if (!document.getElementById("studyTime").value) {
+        document.getElementById("studyTime").value = "19:30";
+      }
       updateDateSummaries();
-      if (showMessage) setStatus("✅ Đã lưu dữ liệu vào cache của trình duyệt.", false);
+    }
+
+    function saveLocalData() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(getSharedData()));
+    }
+
+    async function requestSharedSetting(method, value) {
+      const token = localStorage.getItem("authToken");
+      if (!token) throw new Error("Vui lòng đăng nhập lại để lưu thông tin.");
+
+      const response = await fetch(sharedSettingUrl, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(value ? { "Content-Type": "application/json" } : {})
+        },
+        ...(value ? { body: JSON.stringify({ value }) } : {})
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error?.message || "Không thể truy cập dữ liệu trên Strapi.");
+      }
+      return result;
+    }
+
+    async function persistSharedData(data, successMessage) {
+      setStatus("Đang lưu thông tin lên Strapi.", false);
+      try {
+        await requestSharedSetting("PUT", data);
+        setStatus(successMessage, false);
+        return true;
+      } catch (error) {
+        setStatus(`Không thể lưu thông tin lên Strapi: ${error.message}`, true);
+        return false;
+      }
+    }
+
+    async function saveData() {
+      const data = getSharedData();
+      saveLocalData();
+      await persistSharedData(data, "✅ Đã lưu thông tin chung lên hệ thống.");
     }
 
     function loadData() {
@@ -354,27 +409,48 @@
         setStatus("Không thể đọc cache cũ. Dữ liệu mặc định đã được dùng.", true);
       }
 
-      fields.forEach(id => {
-        if (typeof saved[id] === "string") document.getElementById(id).value = saved[id];
-      });
-
-      if (!document.getElementById("startDate").value) {
-        document.getElementById("startDate").value = localDateInputValue(new Date());
-      }
-      if (!document.getElementById("studyTime").value) {
-        document.getElementById("studyTime").value = "19:30";
-      }
-      updateDateSummaries();
+      setSharedData(saved);
+      return saved;
     }
 
-    function clearData() {
-      localStorage.removeItem(STORAGE_KEY);
-      document.getElementById("startDate").value = localDateInputValue(new Date());
-      document.getElementById("studyTime").value = "19:30";
-      document.getElementById("zoomLink").value = "";
-      document.getElementById("registrationLink").value = "";
-      updateDateSummaries();
-      setStatus("✅ Đã xóa cache và đưa ngày về ngày hiện tại.", false);
+    async function loadSharedData(legacyData) {
+      try {
+        const { value } = await requestSharedSetting("GET");
+        if (value) {
+          setSharedData(value);
+          setStatus("Đã tải thông tin chung đã lưu trên hệ thống.", false);
+        } else if (fields.some(id => typeof legacyData[id] === "string" && legacyData[id])) {
+          const migratedData = {
+            ...legacyData,
+            startDate: legacyData.startDate || localDateInputValue(new Date()),
+            studyTime: legacyData.studyTime || "19:30"
+          };
+          setSharedData(migratedData);
+          if (await persistSharedData(
+            migratedData,
+            "Đã chuyển dữ liệu đã lưu trên thiết bị lên hệ thống."
+          )) {
+            saveLocalData();
+          }
+        } else {
+          setStatus("Chưa có thông tin chung được lưu trên hệ thống.", false);
+        }
+      } catch (error) {
+        setStatus(`Không thể tải thông tin từ Strapi: ${error.message}`, true);
+      }
+    }
+
+    async function clearData() {
+      const data = {
+        startDate: localDateInputValue(new Date()),
+        studyTime: "19:30",
+        zoomLink: "",
+        registrationLink: ""
+      };
+      setSharedData(data);
+      if (await persistSharedData(data, "✅ Đã xóa thông tin chung đã lưu.")) {
+        localStorage.removeItem(STORAGE_KEY);
+      }
     }
 
     function validateData(requireZoom, requireRegistration) {
@@ -391,7 +467,7 @@
         setStatus("Vui lòng nhập link đăng ký.", true);
         return null;
       }
-      saveData(false);
+      saveLocalData();
       return { data, schedule: getSchedule() };
     }
 
@@ -561,16 +637,16 @@ Ban Tổ Chức – Thiền đường Nhất Tâm`;
 
     fields.forEach(id => {
       document.getElementById(id).addEventListener("change", () => {
-        saveData(false);
+        saveLocalData();
         updateDateSummaries();
       });
       document.getElementById(id).addEventListener("input", () => {
-        saveData(false);
+        saveLocalData();
         updateDateSummaries();
       });
     });
 
-    loadData();
+    loadSharedData(loadData());
   </script>
 </body>
 </html>

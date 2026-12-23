@@ -2,6 +2,13 @@ import { Context } from "koa";
 import bcrypt from "bcryptjs";
 import jwt, { JwtPayload } from "jsonwebtoken";
 import { timingSafeEqual } from "crypto";
+import {
+  sendPasswordResetCode,
+} from "../../../utils/password-reset";
+
+const USER_UID = "plugin::users-permissions.user";
+const AUTHENTICATED_ROLE_UID = "plugin::users-permissions.role";
+
 export default {
   async register(ctx) {
     try {
@@ -24,9 +31,19 @@ export default {
       ) {
         return ctx.badRequest("Số điện thoại và mật khẩu là bắt buộc");
       }
+      if (
+        email !== undefined &&
+        email !== "" &&
+        (typeof email !== "string" ||
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
+      ) {
+        return ctx.badRequest("Email không hợp lệ.");
+      }
+      const normalizedEmail =
+        typeof email === "string" ? email.trim().toLowerCase() : "";
 
       const existingUser = await strapi.db
-        .query("plugin::users-permissions.user")
+        .query(USER_UID)
         .findOne({
           where: { phoneNumber },
         });
@@ -34,9 +51,21 @@ export default {
       if (existingUser) {
         return ctx.badRequest("Số điện thoại đã được sử dụng");
       }
+      if (normalizedEmail) {
+        const existingEmail = await strapi.db.query(USER_UID).findOne({
+          where: { email: { $eqi: normalizedEmail } },
+        });
+        if (existingEmail) return ctx.badRequest("Email đã được sử dụng.");
+      }
 
       const hashedPassword = await bcrypt.hash(password, 10);
       const hashedPhoneNumber = await bcrypt.hash(phoneNumber, 10);
+      const authenticatedRole = await strapi.db
+        .query(AUTHENTICATED_ROLE_UID)
+        .findOne({ where: { type: "authenticated" }, select: ["id"] });
+      if (!authenticatedRole) {
+        return ctx.internalServerError("Không tìm thấy role authenticated của Strapi.");
+      }
       const newUser = await strapi
         .plugin("users-permissions")
         .service("user")
@@ -48,12 +77,13 @@ export default {
           address,
           provinceCity,
           country,
-          email: email || "", // Nếu không có email thì để trống
+          email: normalizedEmail,
           dob,
           username: phoneNumber,
           confirmed: true,
           provider: "local",
           roleName: "user",
+          role: authenticatedRole.id,
           mustChangePassword: false,
         });
 
@@ -114,7 +144,7 @@ export default {
     }
 
     const existingUser = await strapi.db
-      .query("plugin::users-permissions.user")
+      .query(USER_UID)
       .findOne({ where: { phoneNumber } });
     if (existingUser) {
       ctx.status = 409;
@@ -123,6 +153,12 @@ export default {
     }
 
     try {
+      const authenticatedRole = await strapi.db
+        .query(AUTHENTICATED_ROLE_UID)
+        .findOne({ where: { type: "authenticated" }, select: ["id"] });
+      if (!authenticatedRole) {
+        return ctx.internalServerError("Không tìm thấy role authenticated của Strapi.");
+      }
       const newUser = await strapi
         .plugin("users-permissions")
         .service("user")
@@ -136,6 +172,7 @@ export default {
           confirmed: true,
           provider: "local",
           roleName: "admin",
+          role: authenticatedRole.id,
           mustChangePassword: true,
         });
 
@@ -172,6 +209,7 @@ export default {
         .query("plugin::users-permissions.user")
         .findOne({
           where: { phoneNumber },
+          populate: { role: { select: ["id", "type"] } },
         });
 
       if (!user || user.blocked) {
@@ -181,6 +219,18 @@ export default {
       const passwordMatch = await bcrypt.compare(password, user.password);
       if (!passwordMatch) {
         return ctx.unauthorized("Số điện thoại hoặc mật khẩu không đúng");
+      }
+      if (user.role?.type !== "authenticated") {
+        const authenticatedRole = await strapi.db
+          .query(AUTHENTICATED_ROLE_UID)
+          .findOne({ where: { type: "authenticated" }, select: ["id"] });
+        if (!authenticatedRole) {
+          return ctx.internalServerError("Không tìm thấy role authenticated của Strapi.");
+        }
+        await strapi.db.query(USER_UID).update({
+          where: { id: user.id },
+          data: { role: authenticatedRole.id },
+        });
       }
 
       const jwtSecret =
@@ -219,6 +269,98 @@ export default {
       strapi.log.error("Đăng nhập thất bại.");
       return ctx.internalServerError("Không thể đăng nhập.");
     }
+  },
+
+  async requestPasswordReset(ctx: Context) {
+    const email = ctx.request.body?.email;
+    if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return ctx.badRequest("Vui lòng nhập email hợp lệ.");
+    }
+
+    const users = await strapi.db.query(USER_UID).findMany({
+      where: { email: { $eqi: email.trim() } },
+      select: ["id", "email", "blocked"],
+      limit: 2,
+    });
+    const user = users.length === 1 ? users[0] : null;
+    if (!user || user.blocked || !user.email) {
+      return ctx.send({
+        ok: true,
+        message: "Nếu email thuộc tài khoản, mã xác minh sẽ được gửi.",
+      });
+    }
+
+    try {
+      await sendPasswordResetCode(user);
+    } catch {
+      strapi.log.error("Không thể gửi email đặt lại mật khẩu.");
+      return ctx.serviceUnavailable(
+        "Không thể gửi email đặt lại mật khẩu. Vui lòng thử lại sau.",
+      );
+    }
+    return ctx.send({
+      ok: true,
+      message: "Nếu email thuộc tài khoản, mã xác minh sẽ được gửi.",
+    });
+  },
+
+  async confirmPasswordReset(ctx: Context) {
+    const { email, code, newPassword, confirmPassword } = ctx.request.body ?? {};
+    if (
+      typeof email !== "string" ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
+      typeof code !== "string" ||
+      !/^\d{6}$/.test(code) ||
+      typeof newPassword !== "string" ||
+      newPassword.length < 8 ||
+      newPassword !== confirmPassword
+    ) {
+      return ctx.badRequest(
+        "Mã xác minh hợp lệ và mật khẩu mới từ 8 ký tự là bắt buộc; hai mật khẩu phải khớp.",
+      );
+    }
+
+    const users = await strapi.db.query(USER_UID).findMany({
+      where: { email: { $eqi: email.trim() } },
+      select: [
+        "id",
+        "email",
+        "password",
+        "blocked",
+        "resetPasswordToken",
+        "passwordResetExpiresAt",
+        "tokenVersion",
+      ],
+      limit: 2,
+    });
+    const user = users.length === 1 ? users[0] : null;
+    if (
+      !user ||
+      user.blocked ||
+      !user.resetPasswordToken ||
+      !user.passwordResetExpiresAt ||
+      new Date(user.passwordResetExpiresAt).getTime() <= Date.now() ||
+      !(await bcrypt.compare(code, user.resetPasswordToken ?? ""))
+    ) {
+      return ctx.badRequest("Mã xác minh không hợp lệ hoặc đã hết hạn.");
+    }
+    if (await bcrypt.compare(newPassword, user.password)) {
+      return ctx.badRequest("Mật khẩu mới phải khác mật khẩu hiện tại.");
+    }
+
+    await strapi.db.query(USER_UID).update({
+      where: { id: user.id },
+      data: {
+        password: await bcrypt.hash(newPassword, 10),
+        resetPasswordToken: null,
+        passwordResetExpiresAt: null,
+        mustChangePassword: false,
+        tokenVersion: (user.tokenVersion ?? 0) + 1,
+      },
+    });
+    return ctx.send({
+      message: "Đặt lại mật khẩu thành công. Hãy đăng nhập bằng mật khẩu mới.",
+    });
   },
 
   async changeInitialPassword(ctx: Context) {
@@ -348,8 +490,8 @@ export default {
     if (user.mustChangePassword) {
       return ctx.forbidden("Cần đổi mật khẩu khởi tạo trước khi sử dụng converter.");
     }
-    if (user.roleName !== "admin") {
-      return ctx.forbidden("Chỉ quản trị viên mới được sử dụng converter.");
+    if (!["admin", "bql"].includes(user.roleName)) {
+      return ctx.forbidden("Chỉ BQL hoặc quản trị viên mới được sử dụng converter.");
     }
 
     return ctx.send({
@@ -357,6 +499,7 @@ export default {
       user: {
         id: user.id,
         roleName: user.roleName,
+        studentLevel: user.studentLevel ?? null,
       },
     });
   },
@@ -454,6 +597,9 @@ async updateProfile(ctx: Context) {
     if (!user) {
       return ctx.notFound("User không tồn tại");
     }
+    if (user.blocked) {
+      return ctx.unauthorized("Tài khoản không hợp lệ.");
+    }
     if ((user.tokenVersion ?? 0) !== decoded.tokenVersion) {
       return ctx.unauthorized("Token người dùng đã bị thu hồi.");
     }
@@ -484,9 +630,27 @@ async updateProfile(ctx: Context) {
     }
 
     const data: Record<string, unknown> = {};
+    if (
+      email !== undefined &&
+      email !== null &&
+      (typeof email !== "string" ||
+        (email.trim() !== "" &&
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())))
+    ) {
+      return ctx.badRequest("Email không hợp lệ.");
+    }
+    if (typeof email === "string" && email.trim()) {
+      const existingEmail = await strapi.db.query(USER_UID).findOne({
+        where: {
+          email: { $eqi: email.trim() },
+          id: { $ne: user.id },
+        },
+      });
+      if (existingEmail) return ctx.badRequest("Email đã được sử dụng.");
+    }
     for (const [field, value] of Object.entries({
       fullName,
-      email,
+      email: typeof email === "string" ? email.trim().toLowerCase() : email,
       address,
       provinceCity,
       country,
@@ -561,11 +725,17 @@ async updateProfile(ctx: Context) {
         .query("plugin::users-permissions.user")
         .findOne({
           where: { phoneNumber },
-          populate: { role: true },
+          populate: {
+            role: true,
+            avatar: { select: ["id", "url", "name", "alternativeText"] },
+          },
         });
 
       if (!user) {
         return ctx.notFound("User không tồn tại");
+      }
+      if (user.blocked) {
+        return ctx.unauthorized("Tài khoản không hợp lệ.");
       }
       if ((user.tokenVersion ?? 0) !== decoded.tokenVersion) {
         return ctx.unauthorized("Token người dùng đã bị thu hồi.");
@@ -582,7 +752,15 @@ async updateProfile(ctx: Context) {
         email: user.email,
         roleName: user.roleName, // Lấy tên role
         studentLevel: user.studentLevel ?? null,
-        avatar: user.avatar ?? null,
+        dob: user.dob ?? null,
+        avatar: user.avatar
+          ? {
+              id: user.avatar.id,
+              url: user.avatar.url,
+              name: user.avatar.name,
+              alternativeText: user.avatar.alternativeText,
+            }
+          : null,
       });
     } catch (error) {
       return ctx.internalServerError("Lỗi lấy thông tin người dùng: " + error);

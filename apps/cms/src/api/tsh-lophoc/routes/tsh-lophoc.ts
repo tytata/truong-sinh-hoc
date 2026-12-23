@@ -9,5 +9,8 @@ export default factories.createCoreRouter("api::tsh-lophoc.tsh-lophoc", {
     find: {
       auth: false,
     },
+    findOne: {
+      auth: false,
+    },
   },
 });

@@ -1,7 +1,15 @@
 import axios from "axios";
 import { authHeaders, logout } from "./api";
 
-jest.mock("axios");
+jest.mock("axios", () => ({
+  __esModule: true,
+  default: {
+    get: jest.fn(),
+    post: jest.fn(),
+    put: jest.fn(),
+    request: jest.fn(),
+  },
+}));
 
 describe("authHeaders", () => {
   beforeEach(() => {

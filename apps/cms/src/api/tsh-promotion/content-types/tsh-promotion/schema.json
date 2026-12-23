@@ -16,6 +16,11 @@
       "target": "plugin::users-permissions.user",
       "required": true
     },
+    "requestedBy": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user"
+    },
     "fromLevel": {
       "type": "integer",
       "min": 0,

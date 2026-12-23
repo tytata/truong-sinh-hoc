@@ -32,6 +32,11 @@ Các biến quan trọng:
   converter và chỉ được lưu phía máy chủ.
 - `API_KEY`: chỉ dành cho các tích hợp server-side cũ còn sử dụng middleware
   tương ứng. Không nhúng giá trị này vào giao diện hoặc mã JavaScript.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USERNAME`, `SMTP_PASSWORD`,
+  `EMAIL_DEFAULT_FROM` và `EMAIL_DEFAULT_REPLY_TO`: cấu hình SMTP để gửi email
+  khởi tạo tài khoản và mã đặt lại mật khẩu. Các giá trị mẫu chỉ phù hợp với
+  máy chủ SMTP phát triển cục bộ; production phải dùng nhà cung cấp SMTP đã
+  được phê duyệt và lưu thông tin xác thực trong secret store.
 
 Không đưa `.env` vào Git, không in khóa bí mật vào nhật ký và không dùng lại
 các giá trị đã từng được chia sẻ. Các khóa bí mật đã lộ cần được thay trước
@@ -74,6 +79,26 @@ tuyến Caddy đang phục vụ thực tế.
   nhập lại sau khi thay đổi cơ chế token.
 - Kiểm tra quyền ở giao diện không thay thế cho xác thực và phân quyền phía
   server.
+- Vai trò nghiệp vụ (`user`, `student`, `instructor`, `bql`, `admin`) độc lập
+  với role `authenticated` của plugin users-permissions. Tài khoản mới phải
+  có role plugin để dùng API upload ảnh đại diện.
+- Người dùng có thể yêu cầu mã đặt lại mật khẩu qua email tại
+  `/api/auth/password-reset/request`; mã dùng một lần, lưu dưới dạng hash và
+  hết hạn sau 15 phút. Xác nhận tại `/api/auth/password-reset/confirm` sẽ thu
+  hồi các phiên đăng nhập hiện tại. Tài khoản cần có email hợp lệ. BQL/Admin
+  cũng có thể gửi lại mã từ màn hình quản trị.
+- Lớp cũ cần được gán `academicLevel` (1–4) trước khi bật quy tắc lọc theo cấp.
+  Quyền upload của role `authenticated` cần được bật trong cấu hình quyền
+  Users & Permissions của Strapi.
+
+Các API nghiệp vụ chính được xác thực và kiểm tra quyền ở server:
+
+- `/api/portal/classes`, `/api/portal/classes/:id/enroll` và
+  `/api/portal/classes/:id/join-info` cho lớp học và thông tin Zoom.
+- `/api/portal/announcements` và `/api/portal/announcements/:id/read` cho
+  thông báo trong ứng dụng.
+- `/api/portal/users`, `/api/portal/enrollments`, `/api/portal/classes/:id/attendance`
+  và `/api/portal/promotions` cho tác vụ BQL/Admin và giảng huấn theo phân công.
 
 ## Tài liệu liên quan
 

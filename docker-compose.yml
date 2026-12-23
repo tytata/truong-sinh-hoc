@@ -40,8 +40,10 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       API_KEY: ${API_KEY:?Set API_KEY in .env}
       CONVERTER_SERVICE_TOKEN: ${CONVERTER_SERVICE_TOKEN:?Set CONVERTER_SERVICE_TOKEN in .env}
+      NOTIFICATION_HTML_DIR: /app/noti-web
     volumes:
       - strapi_uploads:/app/public/uploads
+      - ./noti-web:/app/noti-web:ro
     depends_on:
       postgres:
         condition: service_healthy

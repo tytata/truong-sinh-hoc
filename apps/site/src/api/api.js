@@ -51,3 +51,25 @@ export const getUserInfo = async () => {
     throw error;
   }
 };
+
+export const portalRequest = async (method, path, data) => {
+  const response = await axios({
+    method,
+    url: `${API_URL}/portal${path}`,
+    data,
+    headers: authHeaders(),
+  });
+  return response.data;
+};
+
+export const uploadAvatar = async (file) => {
+  const formData = new FormData();
+  formData.append("files", file);
+  const response = await axios.post(`${API_URL}/upload`, formData, {
+    headers: authHeaders(),
+  });
+  if (!Array.isArray(response.data) || !response.data[0]?.id) {
+    throw new Error("Strapi không trả về thông tin ảnh đã tải lên.");
+  }
+  return response.data[0];
+};

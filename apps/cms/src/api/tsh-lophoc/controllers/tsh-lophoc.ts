@@ -5,9 +5,8 @@ export default factories.createCoreController(
   "api::tsh-lophoc.tsh-lophoc",
   ({ strapi }) => ({
     async find(ctx) {
-    await jwtCheck(ctx, async () => {});
+      await jwtCheck(ctx, async () => {});
 
-      // Logic tìm kiếm dữ liệu
       const { active, meditationtype } = ctx.query;
       if (active !== undefined) {
         if (!ctx.query.filters || typeof ctx.query.filters !== "object") {
@@ -22,8 +21,32 @@ export default factories.createCoreController(
       }
 
       const { data } = await super.find(ctx);
-
-      return data[data.length - 1]; // Trả về item cuối cùng
+      return data.map((item) => {
+        const {
+          meeting_link,
+          meeting_id,
+          meeting_passcode,
+          meeting_desc,
+          ...publicClass
+        } = item;
+        return publicClass;
+      });
+    },
+    async findOne(ctx) {
+      await jwtCheck(ctx, async () => {});
+      const { id } = ctx.params;
+      const item = await strapi.db
+        .query("api::tsh-lophoc.tsh-lophoc")
+        .findOne({ where: { id } });
+      if (!item) return ctx.notFound("Không tìm thấy lớp.");
+      const {
+        meeting_link,
+        meeting_id,
+        meeting_passcode,
+        meeting_desc,
+        ...publicClass
+      } = item;
+      return ctx.send({ data: publicClass });
     },
   }),
 );

@@ -4,8 +4,8 @@ import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { Link } from "react-router-dom";
 
-const API_URL = process.env.REACT_APP_API_URL;
-const BACKEND_HOST = process.env.REACT_APP_API_URL?.replace('/api', '') || "";
+const API_URL = process.env.REACT_APP_API_URL || "/api";
+const BACKEND_HOST = API_URL.replace(/\/api\/?$/, "");
 const LOGO_GIF = process.env.REACT_APP_LOGO_GIF;
 
 const LoginForm = () => {
@@ -52,6 +52,7 @@ const LoginForm = () => {
                 name: response.data.user.fullName,
                 email: response.data.user.email,
                 roleName: response.data.user.roleName,
+                studentLevel: response.data.user.studentLevel ?? null,
             };
             localStorage.setItem("user", JSON.stringify(user));
             const mustChangePassword =
@@ -126,6 +127,9 @@ const LoginForm = () => {
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
             />
+            <Link to="/reset-password" style={{ alignSelf: "flex-start" }}>
+                Quên mật khẩu?
+            </Link>
 
             {/* Căn chỉnh 2 nút ngang nhau */}
             <Box sx={{ display: "flex", gap: "10px", width: "100%", marginTop: 2 }}>

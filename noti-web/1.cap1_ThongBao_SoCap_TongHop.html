@@ -150,8 +150,9 @@
       </div>
       <div class="actions">
         <button type="button" id="saveSharedData">💾 Lưu thông tin chung</button>
-        <button type="button" class="danger" id="clearSharedData">🗑️ Xóa cache chung</button>
+        <button type="button" class="danger" id="clearSharedData">🗑️ Xóa thông tin chung</button>
       </div>
+      <p id="sharedStatus" class="hint" role="status" aria-live="polite"></p>
     </section>
 
     <nav class="tabs" aria-label="Các loại thông báo">
@@ -221,6 +222,7 @@
     const sharedStartDate = document.getElementById("sharedStartDate");
     const sharedFormLink = document.getElementById("sharedFormLink");
     const sharedZoomLink = document.getElementById("sharedZoomLink");
+    const sharedSettingUrl = `${(window.TSH_API_URL || "/api").replace(/\/$/, "")}/portal/notification-settings/so-cap`;
     const notice1Output = document.getElementById("notice1Output");
     const notice2Output = document.getElementById("notice2Output");
     const notice31Output = document.getElementById("notice31Output");
@@ -254,21 +256,82 @@
       output.classList.remove("error");
     }
 
-    function saveSharedData() {
-      localStorage.setItem("soCapSharedStartDate", sharedStartDate.value);
-      localStorage.setItem("soCapSharedFormLink", sharedFormLink.value.trim());
-      localStorage.setItem("soCapSharedZoomLink", sharedZoomLink.value.trim());
+    function getSharedData() {
+      return {
+        startDate: sharedStartDate.value,
+        formLink: sharedFormLink.value.trim(),
+        zoomLink: sharedZoomLink.value.trim()
+      };
     }
 
-    function clearSharedData() {
-      localStorage.removeItem("soCapSharedStartDate");
-      localStorage.removeItem("soCapSharedFormLink");
-      localStorage.removeItem("soCapSharedZoomLink");
+    function setSharedData(data) {
+      sharedStartDate.value = data.startDate || getTodayDate();
+      sharedFormLink.value = data.formLink || "";
+      sharedZoomLink.value = data.zoomLink || "";
+    }
 
-      sharedStartDate.value = getTodayDate();
-      sharedFormLink.value = "";
-      sharedZoomLink.value = "";
-      alert("✅ Đã xóa cache thông tin chung.");
+    function saveSharedDataLocally() {
+      const data = getSharedData();
+      localStorage.setItem("soCapSharedStartDate", data.startDate);
+      localStorage.setItem("soCapSharedFormLink", data.formLink);
+      localStorage.setItem("soCapSharedZoomLink", data.zoomLink);
+    }
+
+    function setSharedStatus(message, isError = false) {
+      const status = document.getElementById("sharedStatus");
+      status.textContent = message;
+      status.classList.toggle("error", isError);
+    }
+
+    async function requestSharedSetting(method, value) {
+      const token = localStorage.getItem("authToken");
+      if (!token) throw new Error("Vui lòng đăng nhập lại để lưu thông tin.");
+
+      const response = await fetch(sharedSettingUrl, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(value ? { "Content-Type": "application/json" } : {})
+        },
+        ...(value ? { body: JSON.stringify({ value }) } : {})
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error?.message || "Không thể truy cập dữ liệu trên Strapi.");
+      }
+      return result;
+    }
+
+    async function persistSharedData(data, successMessage) {
+      setSharedStatus("Đang lưu thông tin lên Strapi...");
+      try {
+        await requestSharedSetting("PUT", data);
+        setSharedStatus(successMessage);
+        return true;
+      } catch (error) {
+        setSharedStatus(`Không thể lưu thông tin lên Strapi: ${error.message}`, true);
+        return false;
+      }
+    }
+
+    async function saveSharedData() {
+      const data = getSharedData();
+      saveSharedDataLocally();
+      await persistSharedData(data, "✅ Đã lưu thông tin chung lên hệ thống.");
+    }
+
+    async function clearSharedData() {
+      const data = {
+        startDate: getTodayDate(),
+        formLink: "",
+        zoomLink: ""
+      };
+      setSharedData(data);
+      if (await persistSharedData(data, "✅ Đã xóa thông tin chung đã lưu.")) {
+        localStorage.removeItem("soCapSharedStartDate");
+        localStorage.removeItem("soCapSharedFormLink");
+        localStorage.removeItem("soCapSharedZoomLink");
+      }
     }
 
     function copyOutput(output) {
@@ -302,7 +365,7 @@
     }
 
     function requireSharedFields(output, needsForm, needsZoom) {
-      saveSharedData();
+      saveSharedDataLocally();
       const startDate = getStartDate();
       const formLink = sharedFormLink.value.trim();
       const zoomLink = sharedZoomLink.value.trim();
@@ -536,9 +599,11 @@ ${opening}
     }
 
     function loadSavedData() {
-      sharedStartDate.value = localStorage.getItem("soCapSharedStartDate") || getTodayDate();
-      sharedFormLink.value = localStorage.getItem("soCapSharedFormLink") || "";
-      sharedZoomLink.value = localStorage.getItem("soCapSharedZoomLink") || "";
+      setSharedData({
+        startDate: localStorage.getItem("soCapSharedStartDate") || getTodayDate(),
+        formLink: localStorage.getItem("soCapSharedFormLink") || "",
+        zoomLink: localStorage.getItem("soCapSharedZoomLink") || ""
+      });
       document.getElementById("notice2CourseCode").value =
         localStorage.getItem("soCapCourseCode") || "";
       document.getElementById("notice32Time").value =
@@ -548,6 +613,38 @@ ${opening}
       const lastNotice = localStorage.getItem("soCapZoomLastNotice");
       if (lastNotice) {
         notice32Output.textContent = lastNotice;
+      }
+    }
+
+    async function loadSharedData() {
+      const legacyData = {
+        startDate: localStorage.getItem("soCapSharedStartDate") || "",
+        formLink: localStorage.getItem("soCapSharedFormLink") || "",
+        zoomLink: localStorage.getItem("soCapSharedZoomLink") || ""
+      };
+
+      try {
+        const { value } = await requestSharedSetting("GET");
+        if (value) {
+          setSharedData(value);
+          setSharedStatus("Đã tải thông tin dùng chung đã lưu trên hệ thống.");
+        } else if (Object.values(legacyData).some(Boolean)) {
+          const migratedData = {
+            ...legacyData,
+            startDate: legacyData.startDate || getTodayDate()
+          };
+          setSharedData(migratedData);
+          if (await persistSharedData(
+            migratedData,
+            "Đã chuyển dữ liệu đã lưu trên thiết bị lên hệ thống."
+          )) {
+            saveSharedDataLocally();
+          }
+        } else {
+          setSharedStatus("Chưa có thông tin dùng chung được lưu trên hệ thống.");
+        }
+      } catch (error) {
+        setSharedStatus(`Không thể tải thông tin từ Strapi: ${error.message}`, true);
       }
     }
 
@@ -594,14 +691,14 @@ ${opening}
     document.getElementById("notice32Clear").addEventListener("click", clearNotice32Data);
     document.getElementById("saveSharedData").addEventListener("click", () => {
       saveSharedData();
-      alert("✅ Đã lưu thông tin chung.");
     });
     document.getElementById("clearSharedData").addEventListener("click", clearSharedData);
     [sharedStartDate, sharedFormLink, sharedZoomLink].forEach((field) => {
-      field.addEventListener("input", saveSharedData);
-      field.addEventListener("change", saveSharedData);
+      field.addEventListener("input", saveSharedDataLocally);
+      field.addEventListener("change", saveSharedDataLocally);
     });
     loadSavedData();
+    loadSharedData();
   </script>
 </body>
 </html>
