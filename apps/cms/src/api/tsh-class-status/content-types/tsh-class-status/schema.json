@@ -1,0 +1,41 @@
+{
+  "kind": "collectionType",
+  "collectionName": "tsh_class_statuses",
+  "info": {
+    "singularName": "tsh-class-status",
+    "pluralName": "tsh-class-statuses",
+    "displayName": "Tsh class status",
+    "description": ""
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "class": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::tsh-lophoc.tsh-lophoc"
+    },
+    "fromStatus": {
+      "type": "enumeration",
+      "enum": ["draft", "published", "in_progress", "completed", "closed"]
+    },
+    "toStatus": {
+      "type": "enumeration",
+      "enum": ["draft", "published", "in_progress", "completed", "closed"],
+      "required": true
+    },
+    "reason": {
+      "type": "text"
+    },
+    "manual": {
+      "type": "boolean",
+      "default": false,
+      "required": true
+    },
+    "actorId": {
+      "type": "integer"
+    }
+  }
+}

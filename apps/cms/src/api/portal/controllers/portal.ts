@@ -4,6 +4,7 @@ import { readFile, readdir } from "fs/promises";
 import { join, resolve } from "path";
 import { Context } from "koa";
 import { sendPasswordResetCode } from "../../../utils/password-reset";
+import { getDerivedClassStatus } from "../../../utils/class-status";
 
 const USER_UID = "plugin::users-permissions.user";
 const AUTHENTICATED_ROLE_UID = "plugin::users-permissions.role";
@@ -15,6 +16,9 @@ const ATTENDANCE_UID = "api::tsh-attendance.tsh-attendance";
 const PROMOTION_UID = "api::tsh-promotion.tsh-promotion";
 const NOTIFICATION_SETTING_UID =
   "api::tsh-notification-setting.tsh-notification-setting";
+const STATUS_HISTORY_UID = "api::tsh-class-status.tsh-class-status";
+const STUDENT_LEVEL_AUDIT_UID =
+  "api::tsh-student-level-audit.tsh-student-level-audit";
 const managerRoles = ["bql", "admin"];
 const notificationSettingFields: Record<string, string[]> = {
   "so-cap": ["startDate", "formLink", "zoomLink"],
@@ -34,7 +38,11 @@ const validClassFields = [
   "time_end",
   "date_start",
   "date_end",
+  "registration_end",
+  "community_registration_link",
+  "status",
 ];
+const optionalClassDateTimeFields = new Set(["registration_end"]);
 
 const getActor = (ctx: Context) => ctx.state.user as {
   id: number;
@@ -76,6 +84,10 @@ const classSummary = (item: any, enrollmentStatus?: string) => ({
   instructorIds: Array.isArray(item.instructors)
     ? item.instructors.map((instructor: any) => instructor.id)
     : undefined,
+  status: getDerivedClassStatus(item),
+  registration_start: item.registration_start ?? null,
+  registration_end: item.registration_end ?? null,
+  community_registration_link: item.community_registration_link ?? null,
 });
 
 const isAssignedInstructor = (item: any, userId: number) =>
@@ -96,6 +108,142 @@ const getInstructorIds = async (value: unknown) => {
     select: ["id"],
   });
   return instructors.length === uniqueIds.length ? uniqueIds : null;
+};
+
+const validClassStatuses = [
+  "draft",
+  "published",
+  "in_progress",
+  "completed",
+  "closed",
+] as const;
+
+const isValidHttpUrl = (value: unknown) => {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+const getAnnouncementStatus = (item: any, now: Date = new Date()) => {
+  if (item.withdrawnAt) return "withdrawn";
+  if (!item.publishedAt) return "draft";
+  const expiresAt = item.expiresAt ? new Date(item.expiresAt) : null;
+  if (expiresAt && !Number.isNaN(expiresAt.getTime()) && now >= expiresAt) {
+    return "expired";
+  }
+  return "published";
+};
+
+const isAnnouncementVisible = (item: any, now: Date = new Date()) =>
+  getAnnouncementStatus(item, now) === "published";
+
+const prepareAnnouncementData = async (body: any, isPublishing: boolean) => {
+  if (
+    typeof body.title !== "string" ||
+    !body.title.trim() ||
+    typeof body.body !== "string" ||
+    !body.body.trim()
+  ) {
+    return { error: "Tiêu đề và nội dung thông báo là bắt buộc." };
+  }
+
+  const audienceRole = body.audienceRole ?? "all";
+  if (!["all", "user", "student", "instructor", "bql", "admin"].includes(audienceRole)) {
+    return { error: "Đối tượng nhận thông báo không hợp lệ." };
+  }
+  const minimumLevel =
+    body.minimumLevel == null || body.minimumLevel === ""
+      ? null
+      : Number(body.minimumLevel);
+  const maximumLevel =
+    body.maximumLevel == null || body.maximumLevel === ""
+      ? null
+      : Number(body.maximumLevel);
+  if (
+    (minimumLevel !== null &&
+      (!Number.isInteger(minimumLevel) || minimumLevel < 1 || minimumLevel > 4)) ||
+    (maximumLevel !== null &&
+      (!Number.isInteger(maximumLevel) || maximumLevel < 1 || maximumLevel > 4)) ||
+    (minimumLevel !== null &&
+      maximumLevel !== null &&
+      minimumLevel > maximumLevel)
+  ) {
+    return { error: "Khoảng cấp học không hợp lệ." };
+  }
+  if (body.isPublic !== undefined && typeof body.isPublic !== "boolean") {
+    return { error: "Cài đặt công khai không hợp lệ." };
+  }
+
+  let expiresAt: Date | null = null;
+  if (body.expiresAt !== undefined && body.expiresAt !== null && body.expiresAt !== "") {
+    if (
+      typeof body.expiresAt !== "string" ||
+      !/T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(body.expiresAt)
+    ) {
+      return { error: "Hạn hết hạn thông báo không hợp lệ." };
+    }
+    expiresAt = new Date(body.expiresAt);
+    if (Number.isNaN(expiresAt.getTime())) {
+      return { error: "Hạn hết hạn thông báo không hợp lệ." };
+    }
+    if (isPublishing && expiresAt <= new Date()) {
+      return { error: "Hạn hết hạn phải ở tương lai khi phát hành." };
+    }
+  }
+
+  const isPublic = Boolean(body.isPublic);
+  if (
+    isPublic &&
+    (audienceRole !== "all" || minimumLevel !== null || maximumLevel !== null)
+  ) {
+    return {
+      error: "Thông báo công khai phải gửi đến tất cả thành viên và không giới hạn cấp học.",
+    };
+  }
+
+  let classId = null;
+  if (body.classId !== undefined && body.classId !== null && body.classId !== "") {
+    classId = asId(String(body.classId));
+    if (!classId) return { error: "Mã lớp không hợp lệ." };
+    const classItem = await strapi.db.query(CLASS_UID).findOne({
+      where: { id: classId },
+    });
+    if (!classItem) {
+      return { error: "Không tìm thấy lớp được gắn với thông báo." };
+    }
+  }
+
+  return {
+    data: {
+      title: body.title.trim(),
+      body: body.body.trim(),
+      audienceRole,
+      minimumLevel,
+      maximumLevel,
+      isPublic,
+      class: classId,
+      expiresAt,
+    },
+  };
+};
+
+const validateClassDates = (body: any) => {
+  if (body.registration_end && body.date_start) {
+    const start = new Date(
+      `${body.date_start}T${body.time_start || "00:00:00"}+07:00`,
+    );
+    if (new Date(body.registration_end) > start) {
+      return "Thời gian kết thúc đăng ký không được sau thời gian bắt đầu lớp.";
+    }
+  }
+  if (body.date_start && body.date_end && body.date_start > body.date_end) {
+    return "Ngày kết thúc lớp không được trước ngày bắt đầu.";
+  }
+  return null;
 };
 
 const getNotificationSettingFields = (key: string) =>
@@ -282,14 +430,45 @@ export default {
     if (typeof body.meeting_link !== "string" || !body.meeting_link.trim()) {
       return ctx.badRequest("Link Zoom là bắt buộc.");
     }
+    const dateError = validateClassDates(body);
+    if (dateError) return ctx.badRequest(dateError);
+    if (
+      [3, 4].includes(body.academicLevel) &&
+      !isValidHttpUrl(body.community_registration_link)
+    ) {
+      return ctx.badRequest("Link cộng đồng Hòa Trường là bắt buộc đối với lớp Cấp 3 hoặc Cấp 4.");
+    }
+    if (
+      body.community_registration_link !== undefined &&
+      body.community_registration_link &&
+      !isValidHttpUrl(body.community_registration_link)
+    ) {
+      return ctx.badRequest("Link cộng đồng Hòa Trường không hợp lệ.");
+    }
+    if (
+      body.status !== undefined &&
+      !validClassStatuses.includes(body.status)
+    ) {
+      return ctx.badRequest("Trạng thái lớp không hợp lệ.");
+    }
     const data = Object.fromEntries(
       validClassFields
         .filter((field) => body[field] !== undefined)
-        .map((field) => [field, body[field]]),
+        .map((field) => [
+          field,
+          optionalClassDateTimeFields.has(field) && body[field] === ""
+            ? null
+            : body[field],
+        ]),
     );
     data.title = body.title.trim();
-    data.active = Boolean(body.active);
-    data.publishedAt = new Date();
+    data.active = body.status === "draft" ? false : Boolean(body.active);
+    data.status = body.status === "draft" ? "draft" : "published";
+    if (data.status === "published") {
+      data.publishedAt = new Date();
+    } else {
+      data.publishedAt = null;
+    }
     if (body.instructorIds !== undefined) {
       const instructorIds = await getInstructorIds(body.instructorIds);
       if (!instructorIds) {
@@ -318,7 +497,12 @@ export default {
     const data = Object.fromEntries(
       validClassFields
         .filter((field) => body[field] !== undefined)
-        .map((field) => [field, body[field]]),
+        .map((field) => [
+          field,
+          optionalClassDateTimeFields.has(field) && body[field] === ""
+            ? null
+            : body[field],
+        ]),
     );
     if (
       body.academicLevel !== undefined &&
@@ -337,6 +521,33 @@ export default {
     ) {
       return ctx.badRequest("Link Zoom không hợp lệ.");
     }
+    const dateError = validateClassDates({ ...item, ...body });
+    if (dateError) return ctx.badRequest(dateError);
+    const nextLevel =
+      body.academicLevel !== undefined ? body.academicLevel : item.academicLevel;
+    const nextCommunityLink =
+      body.community_registration_link !== undefined
+        ? body.community_registration_link
+        : item.community_registration_link;
+    if (
+      [3, 4].includes(nextLevel) &&
+      !isValidHttpUrl(nextCommunityLink)
+    ) {
+      return ctx.badRequest("Link cộng đồng Hòa Trường là bắt buộc đối với lớp Cấp 3 hoặc Cấp 4.");
+    }
+    if (
+      body.community_registration_link !== undefined &&
+      body.community_registration_link &&
+      !isValidHttpUrl(body.community_registration_link)
+    ) {
+      return ctx.badRequest("Link cộng đồng Hòa Trường không hợp lệ.");
+    }
+    if (
+      body.status !== undefined &&
+      !validClassStatuses.includes(body.status)
+    ) {
+      return ctx.badRequest("Trạng thái lớp không hợp lệ.");
+    }
     if (body.instructorIds !== undefined) {
       const instructorIds = await getInstructorIds(body.instructorIds);
       if (!instructorIds) {
@@ -344,8 +555,20 @@ export default {
       }
       data.instructors = instructorIds;
     }
-    if (body.active === true && !item.publishedAt) {
+    if (body.status === "draft") {
+      data.status = "draft";
+      data.active = false;
+      data.publishedAt = null;
+    } else if (body.status === "published") {
+      data.status = "published";
+      data.active = true;
+      data.publishedAt = item.publishedAt ?? new Date();
+    } else if (body.active === true && !item.publishedAt) {
       data.publishedAt = new Date();
+      data.status = "published";
+    } else if (body.active === false) {
+      data.status = "draft";
+      data.publishedAt = null;
     }
     const updated = await strapi.db
       .query(CLASS_UID)
@@ -362,11 +585,93 @@ export default {
     if (!classId) return ctx.badRequest("Mã lớp không hợp lệ.");
     const item = await strapi.db.query(CLASS_UID).findOne({ where: { id: classId } });
     if (!item) return ctx.notFound("Không tìm thấy lớp.");
-    await strapi.db.query(CLASS_UID).update({
-      where: { id: classId },
-      data: { active: false, publishedAt: null },
+    const enrollmentCount = await strapi.db.query(ENROLLMENT_UID).count({
+      where: { class: classId },
     });
+    const attendanceCount = await strapi.db.query(ATTENDANCE_UID).count({
+      where: { class: classId },
+    });
+    if (enrollmentCount > 0 || attendanceCount > 0) {
+      await strapi.db.query(CLASS_UID).update({
+        where: { id: classId },
+        data: { active: false, publishedAt: null, status: "closed" },
+      });
+      await strapi.db.query(STATUS_HISTORY_UID).create({
+        data: {
+          class: classId,
+          fromStatus: item.status ?? getDerivedClassStatus(item),
+          toStatus: "closed",
+          reason: "Lớp có lịch sử đăng ký hoặc điểm danh; đóng thay vì xóa.",
+          manual: true,
+          actorId: actor.id,
+        },
+      });
+    } else {
+      await strapi.db.query(CLASS_UID).delete({ where: { id: classId } });
+    }
     ctx.status = 204;
+  },
+
+  async changeClassStatus(ctx: Context) {
+    const actor = getActor(ctx);
+    if (!managerRoles.includes(actor.roleName)) {
+      return ctx.forbidden("Chỉ BQL hoặc admin được chuyển trạng thái lớp.");
+    }
+    const classId = asId(ctx.params.classId);
+    if (!classId) return ctx.badRequest("Mã lớp không hợp lệ.");
+    const item = await strapi.db.query(CLASS_UID).findOne({
+      where: { id: classId },
+      populate: { instructors: { select: ["id"] } },
+    });
+    if (!item) return ctx.notFound("Không tìm thấy lớp.");
+
+    const body = ctx.request.body ?? {};
+    const nextStatus = body.status;
+    const reason =
+      typeof body.reason === "string" ? body.reason.trim() : "";
+    if (!validClassStatuses.includes(nextStatus)) {
+      return ctx.badRequest("Trạng thái lớp không hợp lệ.");
+    }
+    if (!reason) {
+      return ctx.badRequest("Lý do chuyển trạng thái là bắt buộc.");
+    }
+
+    const data: any = { status: nextStatus };
+    if (nextStatus === "draft") {
+      const enrollmentCount = await strapi.db.query(ENROLLMENT_UID).count({
+        where: { class: classId },
+      });
+      if (enrollmentCount > 0) {
+        return ctx.badRequest("Không thể chuyển lớp có đăng ký về trạng thái nháp.");
+      }
+      data.active = false;
+      data.publishedAt = null;
+    } else if (nextStatus === "published") {
+      data.active = true;
+      data.publishedAt = item.publishedAt ?? new Date();
+    } else if (nextStatus === "in_progress") {
+      data.active = false;
+    } else if (nextStatus === "completed") {
+      data.active = false;
+    } else if (nextStatus === "closed") {
+      data.active = false;
+      data.publishedAt = null;
+    }
+
+    const updated = await strapi.db
+      .query(CLASS_UID)
+      .update({ where: { id: classId }, data });
+    await strapi.db.query(STATUS_HISTORY_UID).create({
+      data: {
+        class: classId,
+        fromStatus: item.status ?? getDerivedClassStatus(item),
+        toStatus: nextStatus,
+        reason,
+        manual: true,
+        actorId: actor.id,
+      },
+    });
+    return ctx.send(classSummary(updated));
   },
 
   async enroll(ctx: Context) {
@@ -378,6 +683,12 @@ export default {
     });
     if (!item) return ctx.notFound("Không tìm thấy lớp.");
     if (!item.active) return ctx.badRequest("Lớp hiện không nhận đăng ký.");
+    if ([3, 4].includes(item.academicLevel)) {
+      return ctx.badRequest("Lớp Cấp 3/Cấp 4 đăng ký tại cộng đồng Hòa Trường.");
+    }
+    if (item.registration_end && new Date(item.registration_end) <= new Date()) {
+      return ctx.badRequest("Đã hết hạn đăng ký lớp.");
+    }
     const existing = await strapi.db.query(ENROLLMENT_UID).findOne({
       where: { student: actor.id, class: classId },
     });
@@ -410,12 +721,18 @@ export default {
     const enrollment = await strapi.db.query(ENROLLMENT_UID).findOne({
       where: { student: actor.id, class: classId, status: "approved" },
     });
-    const authorized =
+    const isPrivileged =
       managerRoles.includes(actor.roleName) ||
-      (actor.roleName === "instructor" && isAssignedInstructor(item, actor.id)) ||
-      Boolean(enrollment);
+      (actor.roleName === "instructor" && isAssignedInstructor(item, actor.id));
+    const authorized = isPrivileged || Boolean(enrollment);
     if (!authorized) {
       return ctx.forbidden("Cần đăng ký được xác nhận hoặc được phân công lớp.");
+    }
+    if (
+      !isPrivileged &&
+      ["completed", "closed"].includes(getDerivedClassStatus(item))
+    ) {
+      return ctx.forbidden("Lớp đã kết thúc hoặc đóng, không thể xem thông tin Zoom.");
     }
     return ctx.send({
       classId: item.id,
@@ -458,7 +775,7 @@ export default {
   },
 
   async listPublicAnnouncements() {
-    return strapi.db.query(ANNOUNCEMENT_UID).findMany({
+    const items = await strapi.db.query(ANNOUNCEMENT_UID).findMany({
       where: {
         publishedAt: { $notNull: true },
         isPublic: true,
@@ -466,18 +783,56 @@ export default {
         minimumLevel: null,
         maximumLevel: null,
       },
-      select: ["id", "title", "body", "publishedAt"],
+      select: ["id", "title", "body", "publishedAt", "expiresAt", "withdrawnAt"],
       orderBy: { publishedAt: "desc" },
     });
+    return items
+      .filter((item: any) => isAnnouncementVisible(item))
+      .map(({ id, title, body, publishedAt }: any) => ({
+        id,
+        title,
+        body,
+        publishedAt,
+      }));
+  },
+
+  async listManagedAnnouncements(ctx: Context) {
+    const actor = getActor(ctx);
+    if (!managerRoles.includes(actor.roleName)) {
+      return ctx.forbidden("Chỉ BQL hoặc admin được quản lý thông báo.");
+    }
+
+    const items = await strapi.db.query(ANNOUNCEMENT_UID).findMany({
+      populate: { class: { select: ["id", "title"] } },
+      orderBy: { createdAt: "desc" },
+    });
+    return items.map((item: any) => ({
+      id: item.id,
+      title: item.title,
+      body: item.body,
+      audienceRole: item.audienceRole,
+      minimumLevel: item.minimumLevel ?? null,
+      maximumLevel: item.maximumLevel ?? null,
+      isPublic: Boolean(item.isPublic),
+      class: item.class ?? null,
+      createdAt: item.createdAt,
+      publishedAt: item.publishedAt ?? null,
+      expiresAt: item.expiresAt ?? null,
+      withdrawnAt: item.withdrawnAt ?? null,
+      status: getAnnouncementStatus(item),
+    }));
   },
 
   async listAnnouncements(ctx: Context) {
     const actor = getActor(ctx);
-    const items = await strapi.db.query(ANNOUNCEMENT_UID).findMany({
+    const publishedItems = await strapi.db.query(ANNOUNCEMENT_UID).findMany({
       where: { publishedAt: { $notNull: true } },
       populate: { class: { select: ["id", "title"] } },
       orderBy: { publishedAt: "desc" },
     });
+    const items = publishedItems.filter((item: any) =>
+      isAnnouncementVisible(item),
+    );
     const visible = items.filter((item: any) => {
       if (
         !managerRoles.includes(actor.roleName) &&
@@ -514,57 +869,77 @@ export default {
       return ctx.forbidden("Chỉ BQL hoặc admin được phát hành thông báo.");
     }
     const body = ctx.request.body ?? {};
-    if (typeof body.title !== "string" || !body.title.trim() ||
-        typeof body.body !== "string" || !body.body.trim()) {
-      return ctx.badRequest("Tiêu đề và nội dung thông báo là bắt buộc.");
-    }
-    const audienceRole = body.audienceRole ?? "all";
-    if (!["all", "user", "student", "instructor", "bql", "admin"].includes(audienceRole)) {
-      return ctx.badRequest("Đối tượng nhận thông báo không hợp lệ.");
-    }
-    const minimumLevel = body.minimumLevel == null ? null : Number(body.minimumLevel);
-    const maximumLevel = body.maximumLevel == null ? null : Number(body.maximumLevel);
-    if (
-      (minimumLevel !== null && (!Number.isInteger(minimumLevel) || minimumLevel < 1 || minimumLevel > 4)) ||
-      (maximumLevel !== null && (!Number.isInteger(maximumLevel) || maximumLevel < 1 || maximumLevel > 4)) ||
-      (minimumLevel !== null && maximumLevel !== null && minimumLevel > maximumLevel)
-    ) {
-      return ctx.badRequest("Khoảng cấp học không hợp lệ.");
-    }
-    if (body.isPublic !== undefined && typeof body.isPublic !== "boolean") {
-      return ctx.badRequest("Cài đặt công khai không hợp lệ.");
-    }
-    if (
-      body.isPublic === true &&
-      (audienceRole !== "all" || minimumLevel !== null || maximumLevel !== null)
-    ) {
-      return ctx.badRequest(
-        "Thông báo công khai phải gửi đến tất cả thành viên và không giới hạn cấp học.",
-      );
-    }
-    let classId = null;
-    if (body.classId !== undefined && body.classId !== null && body.classId !== "") {
-      classId = asId(String(body.classId));
-      if (!classId) return ctx.badRequest("Mã lớp không hợp lệ.");
-      const classItem = await strapi.db.query(CLASS_UID).findOne({
-        where: { id: classId },
-      });
-      if (!classItem) return ctx.badRequest("Không tìm thấy lớp được gắn với thông báo.");
-    }
+    const prepared = await prepareAnnouncementData(body, body.publish !== false);
+    if ("error" in prepared) return ctx.badRequest(prepared.error);
     const item = await strapi.db.query(ANNOUNCEMENT_UID).create({
       data: {
-        title: body.title.trim(),
-        body: body.body.trim(),
-        audienceRole,
-        minimumLevel,
-        maximumLevel,
-        isPublic: Boolean(body.isPublic),
-        class: classId,
+        ...prepared.data,
         createdByUser: actor.id,
+        withdrawnAt: null,
         publishedAt: body.publish === false ? null : new Date(),
       },
     });
-    return ctx.created({ id: item.id, title: item.title, publishedAt: item.publishedAt });
+    return ctx.created({
+      id: item.id,
+      title: item.title,
+      publishedAt: item.publishedAt,
+      expiresAt: item.expiresAt,
+    });
+  },
+
+  async updateAnnouncement(ctx: Context) {
+    const actor = getActor(ctx);
+    if (!managerRoles.includes(actor.roleName)) {
+      return ctx.forbidden("Chỉ BQL hoặc admin được sửa thông báo.");
+    }
+    const announcementId = asId(ctx.params.announcementId);
+    if (!announcementId) return ctx.badRequest("Mã thông báo không hợp lệ.");
+    const item = await strapi.db.query(ANNOUNCEMENT_UID).findOne({
+      where: { id: announcementId },
+    });
+    if (!item) return ctx.notFound("Không tìm thấy thông báo.");
+    if (getAnnouncementStatus(item) !== "published") {
+      return ctx.badRequest("Chỉ có thể sửa thông báo đang phát hành.");
+    }
+
+    const prepared = await prepareAnnouncementData(ctx.request.body ?? {}, true);
+    if ("error" in prepared) return ctx.badRequest(prepared.error);
+    const updated = await strapi.db.query(ANNOUNCEMENT_UID).update({
+      where: { id: announcementId },
+      data: prepared.data,
+    });
+    return ctx.send({
+      id: updated.id,
+      ...prepared.data,
+      publishedAt: item.publishedAt,
+      status: getAnnouncementStatus({ ...item, ...prepared.data }),
+    });
+  },
+
+  async withdrawAnnouncement(ctx: Context) {
+    const actor = getActor(ctx);
+    if (!managerRoles.includes(actor.roleName)) {
+      return ctx.forbidden("Chỉ BQL hoặc admin được gỡ thông báo.");
+    }
+    const announcementId = asId(ctx.params.announcementId);
+    if (!announcementId) return ctx.badRequest("Mã thông báo không hợp lệ.");
+    const item = await strapi.db.query(ANNOUNCEMENT_UID).findOne({
+      where: { id: announcementId },
+    });
+    if (!item) return ctx.notFound("Không tìm thấy thông báo.");
+    if (getAnnouncementStatus(item) !== "published") {
+      return ctx.badRequest("Chỉ có thể gỡ thông báo đang phát hành.");
+    }
+    const withdrawnAt = new Date();
+    const updated = await strapi.db.query(ANNOUNCEMENT_UID).update({
+      where: { id: announcementId },
+      data: { publishedAt: null, withdrawnAt },
+    });
+    return ctx.send({
+      id: updated.id,
+      status: "withdrawn",
+      withdrawnAt: updated.withdrawnAt ?? withdrawnAt,
+    });
   },
 
   async markAnnouncementRead(ctx: Context) {
@@ -574,7 +949,9 @@ export default {
     const item = await strapi.db.query(ANNOUNCEMENT_UID).findOne({
       where: { id: announcementId, publishedAt: { $notNull: true } },
     });
-    if (!item) return ctx.notFound("Không tìm thấy thông báo.");
+    if (!item || !isAnnouncementVisible(item)) {
+      return ctx.notFound("Không tìm thấy thông báo.");
+    }
     const level = actor.studentLevel ?? 0;
     if (
       !managerRoles.includes(actor.roleName) &&
@@ -696,10 +1073,80 @@ export default {
     ) {
       return ctx.badRequest("Học viên cần cấp từ 1 đến 4; vai trò khác không nhận cấp học.");
     }
-    const updated = await strapi.db.query(USER_UID).update({
-      where: { id: userId },
-      data: { roleName, studentLevel: level, tokenVersion: (target.tokenVersion ?? 0) + 1 },
-    });
+    const userData = {
+      roleName,
+      studentLevel: level,
+      tokenVersion: (target.tokenVersion ?? 0) + 1,
+    };
+    const currentLevel = target.roleName === "student" ? target.studentLevel : 0;
+    const nextLevel = roleName === "student" ? level : 0;
+    const recordsLevelTransition =
+      ["user", "student"].includes(target.roleName) &&
+      ["user", "student"].includes(roleName) &&
+      currentLevel !== nextLevel;
+    const source =
+      target.roleName === "student" && roleName === "user"
+        ? "reset_to_zero"
+        : "admin_adjustment";
+    const changedAt = new Date();
+    let updated;
+    if (target.roleName === "student" && roleName === "user") {
+      await strapi.db.transaction(async () => {
+        const pendingPromotions = await strapi.db.query(PROMOTION_UID).findMany({
+          where: { student: userId, status: "pending" },
+          select: ["id"],
+        });
+        for (const promotion of pendingPromotions) {
+          await strapi.db.query(PROMOTION_UID).update({
+            where: { id: promotion.id },
+            data: {
+              status: "rejected",
+              reviewedBy: actor.id,
+              reviewedAt: changedAt,
+              reviewNote: "Cấp học đã được đặt lại về cấp 0.",
+            },
+          });
+        }
+        updated = await strapi.db.query(USER_UID).update({
+          where: { id: userId },
+          data: userData,
+        });
+        if (recordsLevelTransition) {
+          await strapi.db.query(STUDENT_LEVEL_AUDIT_UID).create({
+            data: {
+              student: userId,
+              fromLevel: currentLevel,
+              toLevel: nextLevel,
+              changedBy: actor.id,
+              changedAt,
+              source,
+            },
+          });
+        }
+      });
+    } else if (recordsLevelTransition) {
+      await strapi.db.transaction(async () => {
+        updated = await strapi.db.query(USER_UID).update({
+          where: { id: userId },
+          data: userData,
+        });
+        await strapi.db.query(STUDENT_LEVEL_AUDIT_UID).create({
+          data: {
+            student: userId,
+            fromLevel: currentLevel,
+            toLevel: nextLevel,
+            changedBy: actor.id,
+            changedAt,
+            source,
+          },
+        });
+      });
+    } else {
+      updated = await strapi.db.query(USER_UID).update({
+        where: { id: userId },
+        data: userData,
+      });
+    }
     return ctx.send(safeUser(updated));
   },
 
@@ -891,10 +1338,10 @@ export default {
     const actor = getActor(ctx);
     const isManager = managerRoles.includes(actor.roleName);
     const where = isManager
-      ? {}
+      ? { status: "pending" }
       : actor.roleName === "instructor"
-        ? { requestedBy: actor.id }
-        : { student: actor.id };
+        ? { requestedBy: actor.id, status: "pending" }
+        : { student: actor.id, status: "pending" };
     return strapi.db.query(PROMOTION_UID).findMany({
       where,
       populate: {
@@ -1007,14 +1454,32 @@ export default {
         ctx.body = { error: { message: "Dữ liệu điểm danh không khớp; không thể duyệt." } };
         return;
       }
-      await strapi.db.query(USER_UID).update({
-        where: { id: student.id },
-        data: {
-          roleName: "student",
-          studentLevel: promotion.requestedLevel,
-          tokenVersion: (student.tokenVersion ?? 0) + 1,
-        },
+      const reviewedAt = new Date();
+      await strapi.db.transaction(async () => {
+        await strapi.db.query(USER_UID).update({
+          where: { id: student.id },
+          data: {
+            roleName: "student",
+            studentLevel: promotion.requestedLevel,
+            tokenVersion: (student.tokenVersion ?? 0) + 1,
+          },
+        });
+        await strapi.db.query(STUDENT_LEVEL_AUDIT_UID).create({
+          data: {
+            student: student.id,
+            fromLevel: currentLevel,
+            toLevel: promotion.requestedLevel,
+            changedBy: actor.id,
+            changedAt: reviewedAt,
+            source: "promotion_approved",
+          },
+        });
+        await strapi.db.query(PROMOTION_UID).update({
+          where: { id: promotionId },
+          data: { status, reviewedBy: actor.id, reviewedAt, reviewNote: reviewNote ?? null },
+        });
       });
+      return ctx.send({ id: promotionId, status });
     }
     await strapi.db.query(PROMOTION_UID).update({
       where: { id: promotionId },

@@ -68,6 +68,26 @@
     "date_end": {
       "type": "date",
       "required": true
+    },
+    "registration_start": {
+      "type": "datetime"
+    },
+    "registration_end": {
+      "type": "datetime"
+    },
+    "community_registration_link": {
+      "type": "text"
+    },
+    "status": {
+      "type": "enumeration",
+      "enum": [
+        "draft",
+        "published",
+        "in_progress",
+        "completed",
+        "closed"
+      ],
+      "default": "draft"
     }
   }
 }

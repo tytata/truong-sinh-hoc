@@ -45,22 +45,31 @@ const PublicActivities = () => {
           {!announcements.length && !error && <Typography>Chưa có thông báo công khai.</Typography>}
         </Stack>
 
-        <Typography variant="h5" sx={{ mt: 4, mb: 2 }}>Lớp đang nhận đăng ký</Typography>
-        <Stack spacing={2}>
-          {classes.map((item) => (
-            <Card key={item.id} variant="outlined">
-              <CardContent>
-                <Typography variant="h6">{item.title || item.meditationtype}</Typography>
-                <Typography>Cấp {item.academicLevel ?? "chưa phân cấp"}</Typography>
-                <Typography>{item.date_start}–{item.date_end} · {item.time_start}–{item.time_end}</Typography>
-                <Typography sx={{ mt: 1 }}>
-                  Đăng nhập hoặc <Link to="/register">đăng ký thành viên</Link> để gửi yêu cầu tham gia.
-                </Typography>
-              </CardContent>
-            </Card>
-          ))}
-          {!classes.length && !error && <Typography>Chưa có lớp đang nhận đăng ký.</Typography>}
-        </Stack>
+        <Card variant="outlined" sx={{ mt: 4, overflow: "hidden" }}>
+          <Box
+            component="header"
+            sx={{ bgcolor: "primary.main", color: "primary.contrastText", px: 2, py: 1.5 }}
+          >
+            <Typography variant="h5">Lớp đang nhận đăng ký</Typography>
+          </Box>
+          <Box sx={{ p: 2 }}>
+            <Stack spacing={2}>
+              {classes.map((item) => (
+                <Card key={item.id} variant="outlined">
+                  <CardContent>
+                    <Typography variant="h6">{item.title || item.meditationtype}</Typography>
+                    <Typography>Cấp {item.academicLevel ?? "chưa phân cấp"}</Typography>
+                    <Typography>{item.date_start}–{item.date_end} · {item.time_start}–{item.time_end}</Typography>
+                    <Typography sx={{ mt: 1 }}>
+                      Đăng nhập hoặc <Link to="/register">đăng ký thành viên</Link> để gửi yêu cầu tham gia.
+                    </Typography>
+                  </CardContent>
+                </Card>
+              ))}
+              {!classes.length && !error && <Typography>Chưa có lớp đang nhận đăng ký.</Typography>}
+            </Stack>
+          </Box>
+        </Card>
       </Box>
     </Box>
   );

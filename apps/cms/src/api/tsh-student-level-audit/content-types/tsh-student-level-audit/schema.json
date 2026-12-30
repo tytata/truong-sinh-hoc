@@ -1,0 +1,48 @@
+{
+  "kind": "collectionType",
+  "collectionName": "tsh_student_level_audits",
+  "info": {
+    "singularName": "tsh-student-level-audit",
+    "pluralName": "tsh-student-level-audits",
+    "displayName": "Student level audit"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "student": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user",
+      "required": true
+    },
+    "fromLevel": {
+      "type": "integer",
+      "min": 0,
+      "max": 4,
+      "required": true
+    },
+    "toLevel": {
+      "type": "integer",
+      "min": 0,
+      "max": 4,
+      "required": true
+    },
+    "changedBy": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user",
+      "required": true
+    },
+    "changedAt": {
+      "type": "datetime",
+      "required": true
+    },
+    "source": {
+      "type": "enumeration",
+      "enum": ["promotion_approved", "reset_to_zero", "admin_adjustment"],
+      "required": true
+    }
+  }
+}

@@ -93,6 +93,62 @@ Với `https://hoctruongsinhhoc.ddns.net`:
   có theo kế hoạch có thể kiểm tra và khôi phục; không xóa dữ liệu nguồn cho
   đến khi xác minh đầy đủ bản đích.
 
+## Quản lý lớp học
+
+- Portal quản trị phải cung cấp danh sách lớp theo năm thay cho danh sách card
+  quản trị hiện tại.
+- Năm được mặc định là năm hiện tại và danh sách được lọc theo `date_start`.
+- Trang quản lý hỗ trợ thêm, sửa, công bố, đóng và xóa từng lớp theo hàng.
+- Lớp phải có trạng thái nháp, công bố, đang diễn ra, hoàn tất hoặc đóng.
+- Hết hạn đăng ký tự chuyển lớp sang đang diễn ra; hết hạn lớp tự chuyển sang
+  hoàn tất.
+- BQL/Admin có phương án chuyển trạng thái thủ công kèm lý do để khôi phục
+  trạng thái khi tác vụ tự động theo thời hạn bị lỗi.
+- Cấp 1 tham chiếu mẫu Sơ cấp và Cấp 2 tham chiếu mẫu Trung cấp khi tạo mô tả.
+- Cấp 3 và Cấp 4 không dùng mẫu chưa tồn tại; đăng ký được chuyển sang link
+  cộng đồng Hòa Trường do admin nhập trong form lớp.
+- Quy tắc đầy đủ, giao diện, API, xác thực dữ liệu và tiêu chí nghiệm thu nằm
+  trong [CLASS_MANAGEMENT_SPEC.md](../../CLASS_MANAGEMENT_SPEC.md).
+
+## Quản lý cấp học viên
+
+- BQL/Admin có thể đưa trực tiếp học viên cấp 1–4 về thành viên thường cấp 0;
+  các yêu cầu lên cấp đang chờ của học viên đó tự bị từ chối với lý do hệ thống.
+- Tab xét cấp chỉ hiển thị đề nghị đang chờ; sau khi xử lý, đề nghị biến mất
+  khỏi tab nhưng bản ghi vẫn được giữ lại.
+- Mọi thay đổi cấp thực tế được ghi audit gồm cấp trước/sau, người thực hiện,
+  thời điểm và nguồn thay đổi; audit không hiển thị trong tab xét cấp.
+- Thao tác cấp 0 tuân thủ quyền quản lý vai trò hiện hành và vô hiệu hóa phiên
+  đăng nhập cũ; không xóa dữ liệu lớp hoặc điểm danh.
+- Quy tắc đầy đủ về đề nghị, duyệt, hạ cấp, quyền và lỗi nằm trong
+  [PROMOTION_MANAGEMENT_SPEC.md](../../PROMOTION_MANAGEMENT_SPEC.md).
+
+## Trang hoạt động công khai
+
+- Mục **Lớp đang nhận đăng ký** được trình bày trong khung có header màu theo
+  theme hiện tại; nội dung từng lớp và liên kết đăng ký được giữ nguyên.
+
+## Quản lý thông báo
+
+- BQL/Admin có một tab **Quản lý thông báo** chứa danh sách thông báo đã phát
+  hành, nháp, hết hạn hoặc đã gỡ; nút soạn mở form trong dialog.
+- Thông báo có thể đặt hạn hết hạn tùy chọn; khi tới hạn, thông báo tự ẩn khỏi
+  danh sách thành viên và khách công khai nhưng vẫn được giữ trong quản lý.
+- BQL/Admin có thể gỡ công bố thủ công; nội dung và lịch sử đọc được giữ lại.
+- BQL/Admin có thể chỉnh sửa ngay thông báo đang phát hành; thông báo nháp, hết
+  hạn hoặc đã gỡ chỉ xem được.
+- BQL/Admin có thể xem nội dung thông báo đã gỡ trong dialog chỉ đọc.
+- Form soạn/sửa thông báo có nhãn và hướng dẫn rõ ràng cho hai giới hạn cấp học;
+  hai ô chia đều chiều rộng trên màn hình rộng và xếp dọc, chiếm toàn chiều
+  rộng trên màn hình hẹp. Chi tiết giao diện và cách lọc được quy định trong
+  đặc tả quản lý thông báo.
+- Hàng bảng và card thông báo có màu nền theo trạng thái, dùng cùng bảng màu
+  với quản lý lớp; trạng thái hết hạn và đã gỡ dùng màu xám nhưng vẫn có nhãn
+  riêng.
+- Thông báo không đặt hạn tiếp tục hiển thị cho đến khi được gỡ.
+- Quy tắc đầy đủ về giao diện, API, vòng đời, quyền và tiêu chí nghiệm thu nằm
+  trong [ANNOUNCEMENT_MANAGEMENT_SPEC.md](../../ANNOUNCEMENT_MANAGEMENT_SPEC.md).
+
 ## Biên dịch, cấu hình và vận hành
 
 - Một cấu hình Compose ở cấp hệ thống khởi chạy Caddy, giao diện React,

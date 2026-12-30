@@ -17,6 +17,12 @@ import {
   Tabs,
   TextField,
   Typography,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  useMediaQuery,
 } from "@mui/material";
 import Navbar from "../components/Navbar";
 import { portalRequest } from "../api/api";
@@ -37,12 +43,67 @@ const roleOptions = [
 ];
 
 const today = () => new Date().toISOString().slice(0, 10);
+const CLASS_TIME_ZONE = "Asia/Ho_Chi_Minh";
+
+const formatClassDate = (value) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value || "");
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : "—";
+};
+
+const formatClassDateRange = (start, end) =>
+  `${formatClassDate(start)} – ${formatClassDate(end)}`;
+
+const formatVietnamDateTime = (value) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: CLASS_TIME_ZONE,
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
+  return `${values.hour}:${values.minute} ${values.day}/${values.month}/${values.year}`;
+};
+
+const toVietnamDateTimeLocal = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: CLASS_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
+  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}:${values.second}`;
+};
+
+const toUtcIsoFromVietnamDateTime = (value) => {
+  if (!value) return null;
+  const withSeconds = value.length === 16 ? `${value}:00` : value;
+  const date = new Date(`${withSeconds}+07:00`);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error("Thời gian không hợp lệ.");
+  }
+  return date.toISOString();
+};
 
 const PortalDashboard = () => {
   const [user, setUser] = useState(null);
   const [tab, setTab] = useState("classes");
   const [classes, setClasses] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
+  const [managedAnnouncements, setManagedAnnouncements] = useState([]);
   const [users, setUsers] = useState([]);
   const [enrollments, setEnrollments] = useState([]);
   const [promotions, setPromotions] = useState([]);
@@ -56,10 +117,22 @@ const PortalDashboard = () => {
   const [joinInfo, setJoinInfo] = useState(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [classYear, setClassYear] = useState(String(new Date().getFullYear()));
+  const [classLevelFilter, setClassLevelFilter] = useState("");
+  const [classStatusFilter, setClassStatusFilter] = useState("");
+  const [classSearch, setClassSearch] = useState("");
+  const [createClassOpen, setCreateClassOpen] = useState(false);
+  const [createAnnouncementOpen, setCreateAnnouncementOpen] = useState(false);
+  const [viewingAnnouncement, setViewingAnnouncement] = useState(null);
+  const [editingAnnouncement, setEditingAnnouncement] = useState(null);
+  const [editingClass, setEditingClass] = useState(null);
+  const [statusClass, setStatusClass] = useState(null);
+  const [statusForm, setStatusForm] = useState({ status: "", reason: "" });
 
   const roleName = user?.roleName;
   const canManage = ["bql", "admin"].includes(roleName);
   const isInstructor = roleName === "instructor";
+  const isSmallScreen = useMediaQuery("(max-width:599.95px)");
   const tabs = useMemo(() => {
     const common = [
       ["classes", "Lớp học"],
@@ -73,13 +146,30 @@ const PortalDashboard = () => {
         ["enrollments", "Đăng ký"],
         ["attendance", "Điểm danh"],
         ["promotions", "Xét lên cấp"],
-        ["announcement-admin", "Soạn thông báo"],
+        ["announcement-manage", "Quản lý thông báo"],
       );
     } else if (isInstructor) {
       common.push(["attendance", "Điểm danh"], ["promotions", "Đề nghị lên cấp"]);
     }
     return common;
   }, [canManage, isInstructor]);
+
+  const classYears = useMemo(() => {
+    const currentYear = String(new Date().getFullYear());
+    const years = new Set([currentYear]);
+    classes.forEach((item) => {
+      if (item.date_start) years.add(String(item.date_start).slice(0, 4));
+    });
+    return [...years].filter((year) => /^\d{4}$/.test(year)).sort((a, b) => b.localeCompare(a));
+  }, [classes]);
+
+  const filteredAdminClasses = useMemo(() => classes.filter((item) => {
+    if (item.date_start && String(item.date_start).slice(0, 4) !== classYear) return false;
+    if (classLevelFilter && Number(classLevelFilter) !== item.academicLevel) return false;
+    if (classStatusFilter && classStatusFilter !== item.status) return false;
+    if (classSearch && !String(item.title || "").toLowerCase().includes(classSearch.toLowerCase())) return false;
+    return true;
+  }), [classes, classYear, classLevelFilter, classStatusFilter, classSearch]);
 
   const loadData = useCallback(async () => {
     try {
@@ -91,14 +181,16 @@ const PortalDashboard = () => {
       setClasses(classData);
       setAnnouncements(announcementData);
       if (["bql", "admin"].includes(user?.roleName)) {
-        const [userData, enrollmentData, promotionData] = await Promise.all([
+        const [userData, enrollmentData, promotionData, managedAnnouncementData] = await Promise.all([
           portalRequest("get", "/users"),
           portalRequest("get", "/enrollments"),
           portalRequest("get", "/promotions"),
+          portalRequest("get", "/announcements/manage"),
         ]);
         setUsers(userData);
         setEnrollments(enrollmentData);
         setPromotions(promotionData);
+        setManagedAnnouncements(managedAnnouncementData);
       } else if (user?.roleName === "instructor") {
         setPromotions(await portalRequest("get", "/promotions"));
       }
@@ -161,13 +253,50 @@ const PortalDashboard = () => {
       await action();
       setMessage(successMessage);
       await loadData();
+      return true;
     } catch (requestError) {
       setError(
         requestError.response?.data?.error?.message ||
           requestError.message ||
           "Thao tác thất bại.",
       );
+      return false;
     }
+  };
+
+  const openClassStatusDialog = (item) => {
+    setStatusClass(item);
+    setStatusForm({ status: item.status || "draft", reason: "" });
+  };
+
+  const submitClassStatus = async () => {
+    if (!statusClass || !statusForm.status || !statusForm.reason.trim()) return;
+    const updated = await runAction(
+      () => portalRequest("post", `/classes/${statusClass.id}/status`, {
+        status: statusForm.status,
+        reason: statusForm.reason.trim(),
+      }),
+      "Đã chuyển trạng thái lớp.",
+    );
+    if (updated) {
+      setStatusClass(null);
+      setStatusForm({ status: "", reason: "" });
+    }
+  };
+
+  const submitNewClass = async (data) => {
+    const saved = await runAction(
+      () => portalRequest("post", "/classes", data),
+      data.status === "draft" ? "Đã lưu lớp nháp." : "Đã tạo và công bố lớp.",
+    );
+    if (!saved) return;
+
+    const year = String(data.date_start || "").slice(0, 4);
+    if (/^\d{4}$/.test(year)) setClassYear(year);
+    setClassLevelFilter("");
+    setClassStatusFilter("");
+    setClassSearch("");
+    setCreateClassOpen(false);
   };
 
   const loadRoster = async (classId, date = attendanceDate) => {
@@ -192,7 +321,11 @@ const PortalDashboard = () => {
           {user?.name || "Người dùng"} · {roleName || "Thành viên"}
           {user?.studentLevel ? ` · Học viên cấp ${user.studentLevel}` : ""}
         </Typography>
-        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+        {error &&
+          !(tab === "classes-admin" && createClassOpen) &&
+          !(tab === "announcement-manage" && createAnnouncementOpen) && (
+          <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>
+        )}
         {message && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setMessage("")}>{message}</Alert>}
         <Tabs
           value={tabs.some(([key]) => key === tab) ? tab : "classes"}
@@ -211,13 +344,38 @@ const PortalDashboard = () => {
                 <CardContent>
                   <Typography variant="h6">{item.title || item.meditationtype}</Typography>
                   <Typography>
-                    Cấp {item.academicLevel ?? "chưa phân cấp"} · {item.date_start}–{item.date_end}
+                    Cấp {item.academicLevel ?? "chưa phân cấp"} · {formatClassDateRange(item.date_start, item.date_end)}
                   </Typography>
                   <Typography>
-                    {item.time_start}–{item.time_end} · {item.active ? "Đang nhận đăng ký" : "Tạm đóng"}
+                    {item.time_start}–{item.time_end} · {{
+                      draft: "Nháp",
+                      published: "Đang nhận đăng ký",
+                      in_progress: "Đang diễn ra",
+                      completed: "Hoàn tất",
+                      closed: "Đã đóng",
+                    }[item.status] || "Chưa xác định trạng thái"}
                   </Typography>
                   <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
-                    {item.enrollmentStatus === "approved" ? (
+                    {[3, 4].includes(item.academicLevel) ? (
+                      item.community_registration_link ? (
+                        <Button
+                          variant="contained"
+                          component="a"
+                          href={item.community_registration_link}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Đăng ký tại cộng đồng Hòa Trường
+                        </Button>
+                      ) : (
+                        <Button disabled>Chưa có link cộng đồng</Button>
+                      )
+                    ) : item.enrollmentStatus === "approved" &&
+                      ["completed", "closed"].includes(item.status) ? (
+                      <Button disabled>
+                        {item.status === "completed" ? "Lớp đã hoàn tất" : "Lớp đã đóng"}
+                      </Button>
+                    ) : item.enrollmentStatus === "approved" ? (
                       <Button
                         variant="contained"
                         onClick={() => runAction(async () => {
@@ -372,38 +530,183 @@ const PortalDashboard = () => {
               )} onPromote={() => runAction(
                 () => portalRequest("post", `/students/${item.id}/promotions`, { evidence: "Đề nghị từ màn hình quản trị." }),
                 "Đã gửi đề nghị xét lên cấp.",
-              )} />
+              )} onDemote={() => {
+                if (window.confirm(
+                  `Đưa ${item.fullName || item.phoneNumber} về thành viên thường (cấp 0)? Các đề nghị lên cấp đang chờ sẽ bị từ chối.`,
+                )) {
+                  runAction(
+                    () => portalRequest("put", `/users/${item.id}/role`, {
+                      roleName: "user",
+                      studentLevel: null,
+                    }),
+                    "Đã đưa học viên về thành viên thường (cấp 0).",
+                  );
+                }
+              }} />
             ))}
           </Stack>
         )}
 
         {tab === "classes-admin" && canManage && (
           <Stack spacing={3}>
-            <CreateClassForm onCreate={(data) => runAction(
-              () => portalRequest("post", "/classes", data),
-              "Đã tạo và công bố lớp.",
-            )} />
-            {classes.map((item) => (
-              <Card key={item.id} variant="outlined">
-                <CardContent>
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+              <TextField select label="Năm" value={classYear}
+                onChange={(event) => setClassYear(event.target.value)} sx={{ minWidth: 120 }}>
+                {classYears.map((year) => <MenuItem key={year} value={year}>{year}</MenuItem>)}
+              </TextField>
+              <TextField select label="Cấp" value={classLevelFilter}
+                onChange={(event) => setClassLevelFilter(event.target.value)} sx={{ minWidth: 140 }}>
+                <MenuItem value="">Tất cả cấp</MenuItem>
+                {[1, 2, 3, 4].map((level) => <MenuItem key={level} value={String(level)}>Cấp {level}</MenuItem>)}
+              </TextField>
+              <TextField select label="Trạng thái" value={classStatusFilter}
+                onChange={(event) => setClassStatusFilter(event.target.value)} sx={{ minWidth: 180 }}>
+                <MenuItem value="">Tất cả trạng thái</MenuItem>
+                <MenuItem value="draft">Nháp</MenuItem>
+                <MenuItem value="published">Công bố</MenuItem>
+                <MenuItem value="in_progress">Đang diễn ra</MenuItem>
+                <MenuItem value="completed">Hoàn tất</MenuItem>
+                <MenuItem value="closed">Đã đóng</MenuItem>
+              </TextField>
+              <TextField label="Tìm theo tên" value={classSearch}
+                onChange={(event) => setClassSearch(event.target.value)} sx={{ flex: 1 }} />
+              <Button variant="contained" onClick={() => {
+                setError("");
+                setCreateClassOpen(true);
+              }}>Tạo lớp mới</Button>
+            </Stack>
+
+            <Table sx={{ bgcolor: "background.paper" }}>
+              <TableHead>
+                <TableRow>
+                  <TableCell>Trạng thái</TableCell>
+                  <TableCell>Tên lớp</TableCell>
+                  <TableCell>Cấp</TableCell>
+                  <TableCell>Hạn cuối đăng ký đến</TableCell>
+                  <TableCell>Diễn ra</TableCell>
+                  <TableCell align="right">Thao tác</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {filteredAdminClasses.map((item) => {
+                  const statusColor =
+                    item.status === "published" ? "#e8f5e9"
+                    : item.status === "in_progress" ? "#fff8e1"
+                    : ["completed", "closed"].includes(item.status) ? "#eeeeee"
+                    : "#ffffff";
+                  return (
+                    <TableRow key={item.id} sx={{ bgcolor: statusColor }}>
+                      <TableCell>
+                        {{ draft: "Nháp", published: "Công bố", in_progress: "Đang diễn ra", completed: "Hoàn tất", closed: "Đã đóng" }[item.status] || item.status}
+                      </TableCell>
+                      <TableCell>{item.title || item.meditationtype}</TableCell>
+                      <TableCell>Cấp {item.academicLevel || "-"}</TableCell>
+                      <TableCell>
+                        {[3, 4].includes(item.academicLevel)
+                          ? "Cộng đồng Hòa Trường"
+                          : item.registration_end
+                            ? formatVietnamDateTime(item.registration_end)
+                            : "Chưa đặt hạn"}
+                      </TableCell>
+                      <TableCell>{formatClassDateRange(item.date_start, item.date_end)}</TableCell>
+                      <TableCell align="right">
+                        <Stack direction="row" spacing={1} justifyContent="flex-end">
+                          <Button size="small" onClick={() => setEditingClass(item)}>Sửa</Button>
+                          <Button size="small" onClick={() => openClassStatusDialog(item)}>
+                            Trạng thái
+                          </Button>
+                          <Button size="small" color="error" onClick={() => {
+                            if (window.confirm("Đóng hoặc xóa lớp này? Lớp có lịch sử đăng ký sẽ được đóng và giữ dữ liệu.")) {
+                              runAction(() => portalRequest("delete", `/classes/${item.id}`), "Đã đóng hoặc xóa lớp.");
+                            }
+                          }}>Đóng/Xóa</Button>
+                        </Stack>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+            {!filteredAdminClasses.length && <Typography>Không có lớp phù hợp bộ lọc.</Typography>}
+
+            <Dialog open={createClassOpen} onClose={() => setCreateClassOpen(false)} fullWidth maxWidth="md">
+              <DialogTitle>Tạo lớp mới</DialogTitle>
+              <DialogContent>
+                {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+                <CreateClassForm onCreate={submitNewClass} />
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={() => setCreateClassOpen(false)}>Đóng</Button>
+              </DialogActions>
+            </Dialog>
+
+            <Dialog open={Boolean(editingClass)} onClose={() => setEditingClass(null)} fullWidth maxWidth="md">
+              <DialogTitle>Sửa lớp</DialogTitle>
+              <DialogContent>
+                {editingClass && (
                   <EditClassForm
-                    item={item}
+                    item={editingClass}
                     instructors={users.filter((candidate) => candidate.roleName === "instructor")}
                     onSave={(data) => runAction(
-                      () => portalRequest("put", `/classes/${item.id}`, data),
+                      () => portalRequest("put", `/classes/${editingClass.id}`, data),
                       "Đã cập nhật lớp.",
-                    )}
+                    ).finally(() => setEditingClass(null))}
                   />
-                  <Button color="error" onClick={() => {
-                    if (window.confirm("Đóng lớp này? Lịch sử đăng ký và điểm danh sẽ được giữ lại.")) {
-                      runAction(() => portalRequest("delete", `/classes/${item.id}`), "Đã đóng lớp.");
-                    }
-                  }}>
-                    Đóng lớp
-                  </Button>
-                </CardContent>
-              </Card>
-            ))}
+                )}
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={() => setEditingClass(null)}>Đóng</Button>
+              </DialogActions>
+            </Dialog>
+
+            <Dialog open={Boolean(statusClass)} onClose={() => setStatusClass(null)} fullWidth maxWidth="sm">
+              <DialogTitle>Chuyển trạng thái lớp</DialogTitle>
+              <DialogContent>
+                <Stack spacing={2} sx={{ pt: 1 }}>
+                  <Typography>
+                    {statusClass?.title || statusClass?.meditationtype} · Trạng thái hiện tại:{" "}
+                    {{ draft: "Nháp", published: "Công bố", in_progress: "Đang diễn ra", completed: "Hoàn tất", closed: "Đã đóng" }[statusClass?.status] || statusClass?.status || "Nháp"}
+                  </Typography>
+                  <TextField
+                    select
+                    required
+                    label="Trạng thái mới"
+                    value={statusForm.status}
+                    onChange={(event) => setStatusForm((current) => ({
+                      ...current,
+                      status: event.target.value,
+                    }))}
+                  >
+                    <MenuItem value="draft">Nháp</MenuItem>
+                    <MenuItem value="published">Công bố</MenuItem>
+                    <MenuItem value="in_progress">Đang diễn ra</MenuItem>
+                    <MenuItem value="completed">Hoàn tất</MenuItem>
+                    <MenuItem value="closed">Đã đóng</MenuItem>
+                  </TextField>
+                  <TextField
+                    required
+                    multiline
+                    minRows={2}
+                    label="Lý do chuyển trạng thái"
+                    value={statusForm.reason}
+                    onChange={(event) => setStatusForm((current) => ({
+                      ...current,
+                      reason: event.target.value,
+                    }))}
+                  />
+                </Stack>
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={() => setStatusClass(null)}>Hủy</Button>
+                <Button
+                  variant="contained"
+                  disabled={!statusForm.status || !statusForm.reason.trim()}
+                  onClick={submitClassStatus}
+                >
+                  Xác nhận chuyển trạng thái
+                </Button>
+              </DialogActions>
+            </Dialog>
           </Stack>
         )}
 
@@ -484,7 +787,7 @@ const PortalDashboard = () => {
                 )}
               />
             )}
-            {promotions.map((item) => (
+            {promotions.filter((item) => item.status === "pending").map((item) => (
               <Card key={item.id} variant="outlined">
                 <CardContent>
                   <Typography variant="h6">{item.student?.fullName}</Typography>
@@ -510,16 +813,207 @@ const PortalDashboard = () => {
                 </CardContent>
               </Card>
             ))}
-            {!promotions.length && <Typography>Chưa có đề nghị lên cấp.</Typography>}
+            {!promotions.some((item) => item.status === "pending") && (
+              <Typography>Không có đề nghị lên cấp đang chờ.</Typography>
+            )}
           </Stack>
         )}
 
-        {tab === "announcement-admin" && canManage && (
-          <CreateAnnouncementForm classes={classes} onCreate={(data) => runAction(
-            () => portalRequest("post", "/announcements", data),
-            "Đã phát hành thông báo.",
-          )} />
-        )}
+        {tab === "announcement-manage" && canManage && (() => {
+          const statusLabels = {
+            draft: "Nháp",
+            published: "Đang phát hành",
+            expired: "Đã hết hạn",
+            withdrawn: "Đã gỡ",
+          };
+          const statusColors = {
+            draft: "#ffffff",
+            published: "#e8f5e9",
+            expired: "#eeeeee",
+            withdrawn: "#eeeeee",
+          };
+          const audienceLabel = (item) => {
+            const roleLabel = item.audienceRole === "all"
+              ? "Tất cả thành viên"
+              : roleOptions.find(([value]) => value === item.audienceRole)?.[1]
+                || item.audienceRole;
+            const levelRange = item.minimumLevel || item.maximumLevel
+              ? ` · Cấp ${item.minimumLevel || 1}–${item.maximumLevel || 4}`
+              : "";
+            return `${roleLabel}${levelRange}`;
+          };
+          const withdrawButton = (item) => item.status === "published" ? (
+            <Button
+              color="error"
+              size="small"
+              onClick={() => runAction(
+                () => portalRequest("post", `/announcements/${item.id}/withdraw`, {}),
+                "Đã gỡ thông báo.",
+              )}
+            >
+              Gỡ công bố
+            </Button>
+          ) : null;
+          const editButton = (item) => item.status === "published" ? (
+            <Button
+              size="small"
+              onClick={() => {
+                setError("");
+                setEditingAnnouncement(item);
+                setCreateAnnouncementOpen(true);
+              }}
+            >
+              Chỉnh sửa
+            </Button>
+          ) : null;
+          const viewButton = (item) => item.status === "withdrawn" ? (
+            <Button
+              size="small"
+              onClick={() => setViewingAnnouncement(item)}
+            >
+              Xem nội dung
+            </Button>
+          ) : null;
+          return (
+            <Stack spacing={2}>
+              <Stack direction="row" justifyContent="flex-end">
+                <Button variant="contained" onClick={() => {
+                  setError("");
+                  setEditingAnnouncement(null);
+                  setCreateAnnouncementOpen(true);
+                }}>
+                  Soạn thông báo
+                </Button>
+              </Stack>
+              {isSmallScreen ? (
+                <Stack spacing={2}>
+                  {managedAnnouncements.map((item) => (
+                    <Card
+                      key={item.id}
+                      variant="outlined"
+                      sx={{ bgcolor: statusColors[item.status] || "#ffffff" }}
+                    >
+                      <CardContent>
+                        <Typography variant="h6">{item.title}</Typography>
+                        <Typography>Trạng thái: {statusLabels[item.status] || item.status}</Typography>
+                        <Typography>Nhóm nhận: {audienceLabel(item)}</Typography>
+                        <Typography>
+                          Phát hành: {item.publishedAt ? formatVietnamDateTime(item.publishedAt) : "Chưa phát hành"}
+                        </Typography>
+                        <Typography>
+                          Hạn: {item.expiresAt ? formatVietnamDateTime(item.expiresAt) : "Không có hạn"}
+                        </Typography>
+                        {editButton(item)}
+                        {withdrawButton(item)}
+                        {viewButton(item)}
+                      </CardContent>
+                    </Card>
+                  ))}
+                </Stack>
+              ) : (
+                <Table sx={{ bgcolor: "background.paper" }}>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Trạng thái</TableCell>
+                      <TableCell>Tiêu đề</TableCell>
+                      <TableCell>Nhóm nhận</TableCell>
+                      <TableCell>Phát hành</TableCell>
+                      <TableCell>Hạn hết hạn</TableCell>
+                      <TableCell align="right">Thao tác</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {managedAnnouncements.map((item) => (
+                      <TableRow
+                        key={item.id}
+                        sx={{ bgcolor: statusColors[item.status] || "#ffffff" }}
+                      >
+                        <TableCell>{statusLabels[item.status] || item.status}</TableCell>
+                        <TableCell>{item.title}</TableCell>
+                        <TableCell>{audienceLabel(item)}</TableCell>
+                        <TableCell>
+                          {item.publishedAt ? formatVietnamDateTime(item.publishedAt) : "Chưa phát hành"}
+                        </TableCell>
+                        <TableCell>
+                          {item.expiresAt ? formatVietnamDateTime(item.expiresAt) : "Không có hạn"}
+                        </TableCell>
+                        <TableCell align="right">
+                          <Stack direction="row" spacing={1} justifyContent="flex-end">
+                            {editButton(item)}
+                            {withdrawButton(item)}
+                            {viewButton(item)}
+                          </Stack>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+              {!managedAnnouncements.length && <Typography>Chưa có thông báo.</Typography>}
+              <Dialog
+                open={createAnnouncementOpen}
+                onClose={() => {
+                  setCreateAnnouncementOpen(false);
+                  setEditingAnnouncement(null);
+                }}
+                fullWidth
+                maxWidth="md"
+              >
+                <DialogTitle>{editingAnnouncement ? "Chỉnh sửa thông báo" : "Soạn thông báo"}</DialogTitle>
+                <DialogContent>
+                  {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+                  {createAnnouncementOpen && (
+                    <AnnouncementForm
+                      key={editingAnnouncement ? `edit-${editingAnnouncement.id}` : "new"}
+                      announcement={editingAnnouncement}
+                      classes={classes}
+                      onSubmit={async (data) => {
+                        const isEditing = Boolean(editingAnnouncement);
+                        const created = await runAction(
+                          () => isEditing
+                            ? portalRequest("put", `/announcements/${editingAnnouncement.id}`, data)
+                            : portalRequest("post", "/announcements", data),
+                          isEditing ? "Đã cập nhật thông báo." : "Đã phát hành thông báo.",
+                        );
+                        if (created) {
+                          setCreateAnnouncementOpen(false);
+                          setEditingAnnouncement(null);
+                        }
+                      }}
+                    />
+                  )}
+                </DialogContent>
+                <DialogActions>
+                  <Button onClick={() => {
+                    setCreateAnnouncementOpen(false);
+                    setEditingAnnouncement(null);
+                  }}>Đóng</Button>
+                </DialogActions>
+              </Dialog>
+              <Dialog
+                open={Boolean(viewingAnnouncement)}
+                onClose={() => setViewingAnnouncement(null)}
+                fullWidth
+                maxWidth="md"
+              >
+                <DialogTitle>Xem nội dung thông báo</DialogTitle>
+                <DialogContent>
+                  {viewingAnnouncement && (
+                    <Stack spacing={2}>
+                      <Typography variant="h6">{viewingAnnouncement.title}</Typography>
+                      <Typography sx={{ whiteSpace: "pre-wrap" }}>
+                        {viewingAnnouncement.body}
+                      </Typography>
+                    </Stack>
+                  )}
+                </DialogContent>
+                <DialogActions>
+                  <Button onClick={() => setViewingAnnouncement(null)}>Đóng</Button>
+                </DialogActions>
+              </Dialog>
+            </Stack>
+          );
+        })()}
       </Box>
       <Dialog open={Boolean(joinInfo)} onClose={() => setJoinInfo(null)} fullWidth maxWidth="sm">
         <DialogTitle>Thông tin tham gia lớp</DialogTitle>
@@ -527,7 +1021,7 @@ const PortalDashboard = () => {
           {joinInfo && (
             <Stack spacing={1}>
               <Typography variant="h6">{joinInfo.title}</Typography>
-              <Typography>{joinInfo.time_start}–{joinInfo.time_end} · {joinInfo.date_start}–{joinInfo.date_end}</Typography>
+              <Typography>{joinInfo.time_start}–{joinInfo.time_end} · {formatClassDateRange(joinInfo.date_start, joinInfo.date_end)}</Typography>
               <Typography>Zoom ID: {joinInfo.meeting_id || "—"}</Typography>
               <Typography>Passcode: {joinInfo.meeting_passcode || "—"}</Typography>
               <Typography>{joinInfo.meeting_desc}</Typography>
@@ -541,7 +1035,7 @@ const PortalDashboard = () => {
   );
 };
 
-const UserCard = ({ user, onSave, onResetPassword, onToggleBlocked, onPromote }) => {
+const UserCard = ({ user, onSave, onResetPassword, onToggleBlocked, onPromote, onDemote }) => {
   const [roleName, setRoleName] = useState(user.roleName);
   const [studentLevel, setStudentLevel] = useState(user.studentLevel ?? 1);
   useEffect(() => {
@@ -574,6 +1068,9 @@ const UserCard = ({ user, onSave, onResetPassword, onToggleBlocked, onPromote })
           {["user", "student"].includes(user.roleName) && (
             <Button onClick={onPromote}>Đề nghị lên cấp</Button>
           )}
+          {user.roleName === "student" && (
+            <Button color="warning" onClick={onDemote}>Đưa về cấp 0</Button>
+          )}
         </Stack>
       </CardContent>
     </Card>
@@ -604,6 +1101,7 @@ const EditClassForm = ({ item, instructors, onSave }) => {
     academicLevel: item.academicLevel || 1,
     meditationtype: item.meditationtype || "TSH1",
     meeting_link: item.meeting_link || "",
+    community_registration_link: item.community_registration_link || "",
     meeting_id: item.meeting_id || "",
     meeting_passcode: item.meeting_passcode || "",
     meeting_desc: item.meeting_desc || "",
@@ -611,7 +1109,9 @@ const EditClassForm = ({ item, instructors, onSave }) => {
     time_end: item.time_end || "21:00:00",
     date_start: item.date_start || today(),
     date_end: item.date_end || today(),
+    registration_end: toVietnamDateTimeLocal(item.registration_end),
     active: Boolean(item.active),
+    status: item.status || "draft",
     instructorIds: item.instructorIds || [],
   });
   const change = (field) => (event) => setForm((current) => ({
@@ -627,6 +1127,17 @@ const EditClassForm = ({ item, instructors, onSave }) => {
           {[1, 2, 3, 4].map((level) => <MenuItem key={level} value={level}>Cấp {level}</MenuItem>)}
         </TextField>
         <TextField label="Link Zoom" value={form.meeting_link} onChange={change("meeting_link")} />
+        {[3, 4].includes(form.academicLevel) ? (
+          <TextField
+            required
+            label="Link cộng đồng Hòa Trường"
+            value={form.community_registration_link}
+            onChange={change("community_registration_link")}
+          />
+        ) : (
+          <TextField type="datetime-local" step="1" label="Kết thúc đăng ký" value={form.registration_end}
+            onChange={change("registration_end")} InputLabelProps={{ shrink: true }} />
+        )}
         <TextField label="Zoom ID" value={form.meeting_id} onChange={change("meeting_id")} />
         <TextField label="Passcode" value={form.meeting_passcode} onChange={change("meeting_passcode")} />
         <TextField label="Mô tả" value={form.meeting_desc} onChange={change("meeting_desc")} />
@@ -651,7 +1162,10 @@ const EditClassForm = ({ item, instructors, onSave }) => {
               }))} />}
             label={instructor.fullName || instructor.phoneNumber} />
         ))}
-        <Button onClick={() => onSave(form)}>Lưu lớp</Button>
+        <Button onClick={() => onSave({
+          ...form,
+          registration_end: toUtcIsoFromVietnamDateTime(form.registration_end),
+        })}>Lưu lớp</Button>
       </Stack>
     </>
   );
@@ -663,6 +1177,7 @@ const CreateClassForm = ({ onCreate }) => {
     academicLevel: 1,
     meditationtype: "TSH1",
     meeting_link: "",
+    community_registration_link: "",
     meeting_id: "",
     meeting_passcode: "",
     meeting_desc: "",
@@ -670,7 +1185,9 @@ const CreateClassForm = ({ onCreate }) => {
     time_end: "21:00:00",
     date_start: today(),
     date_end: today(),
+    registration_end: "",
     active: true,
+    status: "published",
   });
   const change = (field) => (event) => setForm((current) => ({
     ...current,
@@ -686,6 +1203,17 @@ const CreateClassForm = ({ onCreate }) => {
             {[1, 2, 3, 4].map((level) => <MenuItem key={level} value={level}>Cấp {level}</MenuItem>)}
           </TextField>
           <TextField label="Link Zoom" value={form.meeting_link} onChange={change("meeting_link")} />
+          {[3, 4].includes(form.academicLevel) ? (
+            <TextField
+              required
+              label="Link cộng đồng Hòa Trường"
+              value={form.community_registration_link}
+              onChange={change("community_registration_link")}
+            />
+          ) : (
+            <TextField type="datetime-local" step="1" label="Kết thúc đăng ký" value={form.registration_end}
+              onChange={change("registration_end")} InputLabelProps={{ shrink: true }} />
+          )}
           <TextField label="Zoom ID" value={form.meeting_id} onChange={change("meeting_id")} />
           <TextField label="Zoom passcode" value={form.meeting_passcode} onChange={change("meeting_passcode")} />
           <TextField label="Mô tả" value={form.meeting_desc} onChange={change("meeting_desc")} />
@@ -695,55 +1223,102 @@ const CreateClassForm = ({ onCreate }) => {
             <TextField type="time" label="Bắt đầu" value={form.time_start} onChange={change("time_start")} InputLabelProps={{ shrink: true }} />
             <TextField type="time" label="Kết thúc" value={form.time_end} onChange={change("time_end")} InputLabelProps={{ shrink: true }} />
           </Stack>
-          <Button variant="contained" onClick={() => onCreate(form)}>Tạo và công bố lớp</Button>
+          <Stack direction="row" spacing={2}>
+            <Button variant="outlined" onClick={() => onCreate({
+              ...form,
+              registration_end: toUtcIsoFromVietnamDateTime(form.registration_end),
+              status: "draft",
+              active: false,
+            })}>Lưu nháp</Button>
+            <Button variant="contained" onClick={() => onCreate({
+              ...form,
+              registration_end: toUtcIsoFromVietnamDateTime(form.registration_end),
+              status: "published",
+              active: true,
+            })}>Tạo và công bố lớp</Button>
+          </Stack>
         </Stack>
       </CardContent>
     </Card>
   );
 };
 
-const CreateAnnouncementForm = ({ classes, onCreate }) => {
-  const [form, setForm] = useState({ title: "", body: "", audienceRole: "all", minimumLevel: "", maximumLevel: "", isPublic: false, classId: "" });
+const AnnouncementForm = ({ classes, announcement, onSubmit }) => {
+  const [form, setForm] = useState(() => ({
+    title: announcement?.title || "",
+    body: announcement?.body || "",
+    audienceRole: announcement?.audienceRole || "all",
+    minimumLevel: announcement?.minimumLevel ?? "",
+    maximumLevel: announcement?.maximumLevel ?? "",
+    isPublic: Boolean(announcement?.isPublic),
+    classId: announcement?.class?.id ?? "",
+    expiresAt: toVietnamDateTimeLocal(announcement?.expiresAt),
+  }));
   const change = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
   return (
-    <Card variant="outlined">
-      <CardContent>
-        <Typography variant="h6" sx={{ mb: 2 }}>Soạn thông báo</Typography>
-        <Stack spacing={2}>
-          <TextField label="Tiêu đề" value={form.title} onChange={change("title")} />
-          <TextField label="Nội dung" multiline minRows={5} value={form.body} onChange={change("body")} />
-          <TextField select label="Gắn với lớp (không bắt buộc)" value={form.classId} onChange={change("classId")}>
-            <MenuItem value="">Không gắn lớp</MenuItem>
-            {classes.map((item) => (
-              <MenuItem key={item.id} value={item.id}>{item.title}</MenuItem>
-            ))}
-          </TextField>
-          <TextField select label="Nhóm nhận" value={form.audienceRole} onChange={change("audienceRole")}>
-            {roleOptions.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
-            <MenuItem value="all">Tất cả thành viên</MenuItem>
-          </TextField>
-          <Stack direction="row" spacing={2}>
-            <TextField select label="Từ cấp" value={form.minimumLevel} onChange={change("minimumLevel")}>
-              <MenuItem value="">Không giới hạn</MenuItem>
-              {[1, 2, 3, 4].map((level) => <MenuItem key={level} value={level}>{level}</MenuItem>)}
-            </TextField>
-            <TextField select label="Đến cấp" value={form.maximumLevel} onChange={change("maximumLevel")}>
-              <MenuItem value="">Không giới hạn</MenuItem>
-              {[1, 2, 3, 4].map((level) => <MenuItem key={level} value={level}>{level}</MenuItem>)}
-            </TextField>
-          </Stack>
-          <FormControlLabel control={<Checkbox checked={form.isPublic}
-            onChange={(event) => setForm((current) => ({ ...current, isPublic: event.target.checked }))} />}
-            label="Cho phép khách vãng lai xem thông báo này" />
-          <Button variant="contained" onClick={() => onCreate({
-            ...form,
-            classId: form.classId || null,
-            minimumLevel: form.minimumLevel || null,
-            maximumLevel: form.maximumLevel || null,
-          })}>Phát hành</Button>
+    <Stack spacing={2} sx={{ pt: 1 }}>
+      <TextField label="Tiêu đề" value={form.title} onChange={change("title")} />
+      <TextField label="Nội dung" multiline minRows={5} value={form.body} onChange={change("body")} />
+      <TextField
+        type="datetime-local"
+        label="Hạn hết hạn (không bắt buộc)"
+        value={form.expiresAt}
+        onChange={change("expiresAt")}
+        InputLabelProps={{ shrink: true }}
+      />
+      <TextField select label="Gắn với lớp (không bắt buộc)" value={form.classId} onChange={change("classId")}>
+        <MenuItem value="">Không gắn lớp</MenuItem>
+        {classes.map((item) => (
+          <MenuItem key={item.id} value={item.id}>{item.title}</MenuItem>
+        ))}
+      </TextField>
+      <TextField select label="Nhóm nhận" value={form.audienceRole} onChange={change("audienceRole")}>
+        {roleOptions.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+        <MenuItem value="all">Tất cả thành viên</MenuItem>
+      </TextField>
+      <Stack spacing={1}>
+        <Stack spacing={0.5}>
+          <Typography variant="subtitle2">Giới hạn cấp học (không bắt buộc)</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Khoảng cấp được chọn dùng để lọc người nhận. Chọn "Không giới hạn" nếu không cần giới hạn cấp học.
+          </Typography>
         </Stack>
-      </CardContent>
-    </Card>
+        <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+          <TextField
+            select
+            fullWidth
+            sx={{ flex: { sm: 1 }, minWidth: 0 }}
+            label="Cấp học từ"
+            value={form.minimumLevel}
+            onChange={change("minimumLevel")}
+          >
+            <MenuItem value="">Không giới hạn</MenuItem>
+            {[1, 2, 3, 4].map((level) => <MenuItem key={level} value={level}>{level}</MenuItem>)}
+          </TextField>
+          <TextField
+            select
+            fullWidth
+            sx={{ flex: { sm: 1 }, minWidth: 0 }}
+            label="Cấp học đến"
+            value={form.maximumLevel}
+            onChange={change("maximumLevel")}
+          >
+            <MenuItem value="">Không giới hạn</MenuItem>
+            {[1, 2, 3, 4].map((level) => <MenuItem key={level} value={level}>{level}</MenuItem>)}
+          </TextField>
+        </Stack>
+      </Stack>
+      <FormControlLabel control={<Checkbox checked={form.isPublic}
+        onChange={(event) => setForm((current) => ({ ...current, isPublic: event.target.checked }))} />}
+        label="Cho phép khách vãng lai xem thông báo này" />
+      <Button variant="contained" onClick={() => onSubmit({
+        ...form,
+        classId: form.classId || null,
+        minimumLevel: form.minimumLevel || null,
+        maximumLevel: form.maximumLevel || null,
+        expiresAt: toUtcIsoFromVietnamDateTime(form.expiresAt),
+      })}>{announcement ? "Lưu thay đổi" : "Phát hành"}</Button>
+    </Stack>
   );
 };
 
